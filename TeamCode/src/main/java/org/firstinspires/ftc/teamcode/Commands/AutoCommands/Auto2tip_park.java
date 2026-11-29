@@ -29,6 +29,8 @@ import com.turtletracerlib.auto.AutoRegistry;
 import com.turtletracerlib.auto.AutoSelector;
 import com.turtletracerlib.auto.MirrorAxes;
 import com.turtletracerlib.auto.MirrorPolicy;
+import org.firstinspires.ftc.teamcode.Subsystems.IntakeSubsystem;
+import org.firstinspires.ftc.teamcode.Subsystems.ShooterSystem;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 @Autonomous(name = "2tip_park", group = "Autonomous")
@@ -41,6 +43,8 @@ public class Auto2tip_park extends OpMode {
     private Paths paths; // Paths defined in the Paths class
     private AutoSelector<AutoContext> selector; // Alliance menu shown during init
     private AutoContext ctx; // The alliance picked, to mirror the paths for
+    private ShooterSystem shooterSystem;
+    private IntakeSubsystem intake;
 
     @Override
     public void init() {
@@ -49,6 +53,8 @@ public class Auto2tip_park extends OpMode {
         telemetry.update();
 
         follower = Constants.create(hardwareMap);
+        shooterSystem = new ShooterSystem(this);
+        intake = new IntakeSubsystem(this);
 
         pathTimer = new ElapsedTime();
         // Alliance menu: D-pad left/right picks the alliance before Start.
@@ -77,6 +83,7 @@ public class Auto2tip_park extends OpMode {
     @Override
     public void loop() {
         follower.update(); // Update follower
+        shooterSystem.update(); // Run the shooter timing sequence
         pathState = autonomousPathUpdate(); // Update autonomous state machine
 
         // Log values to Driver Station
@@ -174,16 +181,17 @@ public class Auto2tip_park extends OpMode {
                 }
                 break;
             case 2:
-                follower.follow(paths.line2);
+                shooterSystem.startShoot();
                 setPathState(3);
                 break;
             case 3:
-                if (!follower.isBusy()) {
+                if (!shooterSystem.isShooting()) {
                     setPathState(4);
                 }
                 break;
             case 4:
-                follower.follow(paths.line3);
+                intake.run();
+                follower.follow(paths.line2);
                 setPathState(5);
                 break;
             case 5:
@@ -192,41 +200,43 @@ public class Auto2tip_park extends OpMode {
                 }
                 break;
             case 6:
+                follower.follow(paths.line3);
                 setPathState(7);
                 break;
             case 7:
-                if (pathTimer.milliseconds() > 250) {
+                if (!follower.isBusy()) {
                     setPathState(8);
                 }
                 break;
             case 8:
-                follower.follow(paths.line4);
+                intake.stop();
                 setPathState(9);
                 break;
             case 9:
-                if (!follower.isBusy()) {
+                if (pathTimer.milliseconds() > 250) {
                     setPathState(10);
                 }
                 break;
             case 10:
+                follower.follow(paths.line4);
                 setPathState(11);
                 break;
             case 11:
-                if (pathTimer.milliseconds() > 500) {
+                if (!follower.isBusy()) {
                     setPathState(12);
                 }
                 break;
             case 12:
-                follower.follow(paths.line5);
+                shooterSystem.startShoot();
                 setPathState(13);
                 break;
             case 13:
-                if (!follower.isBusy()) {
+                if (!shooterSystem.isShooting()) {
                     setPathState(14);
                 }
                 break;
             case 14:
-                follower.follow(paths.line6);
+                follower.follow(paths.line5);
                 setPathState(15);
                 break;
             case 15:
@@ -235,7 +245,7 @@ public class Auto2tip_park extends OpMode {
                 }
                 break;
             case 16:
-                follower.follow(paths.line7);
+                follower.follow(paths.line6);
                 setPathState(17);
                 break;
             case 17:
@@ -244,23 +254,32 @@ public class Auto2tip_park extends OpMode {
                 }
                 break;
             case 18:
+                follower.follow(paths.line7);
                 setPathState(19);
                 break;
             case 19:
-                if (pathTimer.milliseconds() > 500) {
+                if (!follower.isBusy()) {
                     setPathState(20);
                 }
                 break;
             case 20:
-                follower.follow(paths.line8);
                 setPathState(21);
                 break;
             case 21:
-                if (!follower.isBusy()) {
+                if (pathTimer.milliseconds() > 500) {
                     setPathState(22);
                 }
                 break;
             case 22:
+                follower.follow(paths.line8);
+                setPathState(23);
+                break;
+            case 23:
+                if (!follower.isBusy()) {
+                    setPathState(24);
+                }
+                break;
+            case 24:
                 requestOpModeStop();
                 pathState = -1;
                 break;

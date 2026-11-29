@@ -29,6 +29,7 @@ import com.turtletracerlib.auto.AutoRegistry;
 import com.turtletracerlib.auto.AutoSelector;
 import com.turtletracerlib.auto.MirrorAxes;
 import com.turtletracerlib.auto.MirrorPolicy;
+import org.firstinspires.ftc.teamcode.Subsystems.ShooterSystem;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 @Autonomous(name = "shoot_park", group = "Autonomous")
@@ -41,6 +42,7 @@ public class shoot_park extends OpMode {
     private Paths paths; // Paths defined in the Paths class
     private AutoSelector<AutoContext> selector; // Alliance menu shown during init
     private AutoContext ctx; // The alliance picked, to mirror the paths for
+    private ShooterSystem shooterSystem;
 
     @Override
     public void init() {
@@ -49,6 +51,7 @@ public class shoot_park extends OpMode {
         telemetry.update();
 
         follower = Constants.create(hardwareMap);
+        shooterSystem = new ShooterSystem(this);
 
         pathTimer = new ElapsedTime();
         // Alliance menu: D-pad left/right picks the alliance before Start.
@@ -77,6 +80,7 @@ public class shoot_park extends OpMode {
     @Override
     public void loop() {
         follower.update(); // Update follower
+        shooterSystem.update(); // Run the shooter timing sequence
         pathState = autonomousPathUpdate(); // Update autonomous state machine
 
         // Log values to Driver Station
@@ -125,10 +129,11 @@ public class shoot_park extends OpMode {
                 }
                 break;
             case 2:
+                shooterSystem.startShoot();
                 setPathState(3);
                 break;
             case 3:
-                if (pathTimer.milliseconds() > 1000) {
+                if (!shooterSystem.isShooting()) {
                     setPathState(4);
                 }
                 break;
