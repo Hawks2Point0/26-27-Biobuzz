@@ -37,6 +37,9 @@ public class Red_Teleop extends LinearOpMode {
 
     private Servo hood;
 
+    private Servo flowerLeft;
+    private Servo flowerRight;
+
     private Limelight3A limelight;
     private IMU imu;
 
@@ -62,6 +65,20 @@ public class Red_Teleop extends LinearOpMode {
     private boolean previousHoodDown = false;
     private boolean previousCross = false;
     private boolean previousTriangle = false;
+
+    // =========================
+    // FLOWER COLLECTOR (two servos, opposite sides)
+    // =========================
+    // Square toggles the collector between DOWN and UP.
+    // The right servo is reversed in code, so both servos use the SAME position
+    // numbers and move as mirror images. If they move the wrong way together,
+    // swap which one is reversed. Tune DOWN / UP for your mechanism.
+
+    private static final double FLOWER_DOWN = 0.525;
+    private static final double FLOWER_UP = 0.28;
+
+    private boolean flowerDown = false;
+    private boolean previousSquare = false;
 
     // =========================
     // FLYWHEEL SETTINGS
@@ -114,7 +131,7 @@ public class Red_Teleop extends LinearOpMode {
     //   AIM_DEADBAND_DEG: stop turning when within this many degrees
     private static final double AIM_KP = 0.022;          // ~1/43.5, same as before
     private static final double AIM_MIN_POWER = 0.10;
-    private static final double AIM_MAX_POWER = 1;
+    private static final double AIM_MAX_POWER = 0.6;
     private static final double AIM_DEADBAND_DEG = 1.25;
 
     // =========================
@@ -170,9 +187,9 @@ public class Red_Teleop extends LinearOpMode {
 
     private static final int LED_BRIGHTNESS = 10;  // 0-31, keep low to save battery
 
-    private static final int LED_COLOR_INTAKING = Color.RED;  // orange
+    private static final int LED_COLOR_INTAKING = Color.rgb(255, 120, 0);  // orange
     private static final int LED_COLOR_FULL = Color.GREEN;
-    private static final int LED_COLOR_REVERSE = Color.YELLOW;
+    private static final int LED_COLOR_REVERSE = Color.RED;
     private static final int LED_COLOR_SHOOTING = Color.MAGENTA;
 
     // Wait after sending "off" so the I2C write actually goes out before the opmode ends
@@ -201,6 +218,9 @@ public class Red_Teleop extends LinearOpMode {
 
         hood = hardwareMap.get(Servo.class, "hood");
 
+        flowerLeft = hardwareMap.get(Servo.class, "flowerLeft");
+        flowerRight = hardwareMap.get(Servo.class, "flowerRight");
+
         imu = hardwareMap.get(IMU.class, "imu");
 
         // =========================
@@ -216,12 +236,6 @@ public class Red_Teleop extends LinearOpMode {
             ledOk = false;
             telemetry.addLine("LED stick NOT found - check config name 'led'");
         }
-
-        // =========================
-        // HOOD INITIAL POSITION
-        // =========================
-
-        hood.setPosition(hoodPosition);
 
         // =========================
         // LIMELIGHT SETUP
@@ -263,6 +277,9 @@ public class Red_Teleop extends LinearOpMode {
         fl.setDirection(DcMotor.Direction.REVERSE);
 
         intake.setDirection(DcMotor.Direction.REVERSE);
+
+        // Servos face opposite directions, so reverse one
+        flowerRight.setDirection(Servo.Direction.REVERSE);
 
         // =========================
         // MOTOR MODES
@@ -332,6 +349,14 @@ public class Red_Teleop extends LinearOpMode {
         imu.resetYaw();
 
         // =========================
+        // SERVO START POSITIONS
+        // =========================
+        // Servos only move once PLAY is pressed (nothing is sent during init)
+
+        hood.setPosition(hoodPosition);
+        setFlower(false);   // flower collector UP
+
+        // =========================
         // MAIN LOOP
         // =========================
 
@@ -344,6 +369,8 @@ public class Red_Teleop extends LinearOpMode {
                 updateLimelight();
 
                 hoodControl();
+
+                flowerControl();
 
                 intake2();
 
@@ -417,6 +444,31 @@ public class Red_Teleop extends LinearOpMode {
         hood.setPosition(hoodPosition);
 
         telemetry.addData("Hood Position", "%.2f", hoodPosition);
+    }
+
+    // =========================
+    // FLOWER COLLECTOR CONTROL
+    // =========================
+
+    private void flowerControl() {
+
+        boolean square = gamepad1.square;
+
+        if (square && !previousSquare) {
+            flowerDown = !flowerDown;
+        }
+
+        previousSquare = square;
+
+        setFlower(flowerDown);
+
+        telemetry.addData("Flower Collector", flowerDown ? "DOWN" : "UP");
+    }
+
+    private void setFlower(boolean down) {
+        double pos = down ? FLOWER_DOWN : FLOWER_UP;
+        flowerLeft.setPosition(pos);
+        flowerRight.setPosition(pos);
     }
 
     // =========================
