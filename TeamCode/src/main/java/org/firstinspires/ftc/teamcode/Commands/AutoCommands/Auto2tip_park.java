@@ -21,6 +21,7 @@ import com.pedropathing.paths.Path;
 import com.pedropathing.paths.interpolator.Interpolator;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.turtletracerlib.auto.Alliance;
 import com.turtletracerlib.auto.AutoConfig;
@@ -46,6 +47,13 @@ public class Auto2tip_park extends OpMode {
     private ShooterSystem shooterSystem;
     private IntakeSubsystem intake;
 
+    // Flower collector (two servos, opposite sides). Right servo is reversed so
+    // both use the same numbers. Sent UP when PLAY is pressed, nothing in init.
+    private Servo flowerLeft;
+    private Servo flowerRight;
+    private static final double FLOWER_DOWN = 0.525;
+    private static final double FLOWER_UP = 0.28;
+
     @Override
     public void init() {
         // ...
@@ -55,6 +63,11 @@ public class Auto2tip_park extends OpMode {
         follower = Constants.create(hardwareMap);
         shooterSystem = new ShooterSystem(this);
         intake = new IntakeSubsystem(this);
+
+        // Flower collector setup (no position command here)
+        flowerLeft = hardwareMap.get(Servo.class, "flowerLeft");
+        flowerRight = hardwareMap.get(Servo.class, "flowerRight");
+        flowerRight.setDirection(Servo.Direction.REVERSE);
 
         pathTimer = new ElapsedTime();
         // Alliance menu: D-pad left/right picks the alliance before Start.
@@ -76,8 +89,20 @@ public class Auto2tip_park extends OpMode {
     @Override
     public void start() {
         ctx = selector.buildSelected(); // The alliance picked, and whether to mirror
-        follower.setPose(ctx.pose(p.of(9.000, 25.000, 0.000)));
+
+        // Start pose = first point of the DriveToShoot path
+        follower.setPose(ctx.pose(p.of(60.000, 8.000, -90.000)));
+
         paths = new Paths(follower, ctx); // Build paths for that alliance
+
+        // Flower collector UP
+        setFlower(false);
+
+        // Spin the shooter up right away
+        shooterSystem.spinUp();
+
+        pathState = 0;
+        pathTimer.reset();
     }
 
     @Override
@@ -92,6 +117,12 @@ public class Auto2tip_park extends OpMode {
         telemetry.addData("Y", follower.pose().y());
         telemetry.addData("Heading", follower.pose().heading());
         telemetry.update();
+    }
+
+    private void setFlower(boolean down) {
+        double pos = down ? FLOWER_DOWN : FLOWER_UP;
+        flowerLeft.setPosition(pos);
+        flowerRight.setPosition(pos);
     }
 
     /* ============================================================= *
@@ -173,6 +204,7 @@ public class Auto2tip_park extends OpMode {
     }
 
 
+    // Path order: DriveToShoot -> intake -> moveshoot -> line4 -> line5 -> line6 -> park
     public int autonomousPathUpdate() {
         switch (pathState) {
             case 0:
@@ -194,8 +226,10 @@ public class Auto2tip_park extends OpMode {
                 }
                 break;
             case 4:
+                // The first shot stops the shooter, so spin it back up for the second shot
+                shooterSystem.spinUp();
                 intake.run();
-                follower.follow(paths.line2);
+                follower.follow(paths.intake);
                 setPathState(5);
                 break;
             case 5:
@@ -204,7 +238,7 @@ public class Auto2tip_park extends OpMode {
                 }
                 break;
             case 6:
-                follower.follow(paths.line3);
+                follower.follow(paths.moveshoot);
                 setPathState(7);
                 break;
             case 7:
@@ -258,27 +292,10 @@ public class Auto2tip_park extends OpMode {
                 }
                 break;
             case 18:
-                follower.follow(paths.line7);
+                follower.follow(paths.park);
                 setPathState(19);
                 break;
             case 19:
-                if (!follower.isBusy()) {
-                    setPathState(20);
-                }
-                break;
-            case 20:
-                setPathState(21);
-                break;
-            case 21:
-                if (pathTimer.milliseconds() > 500) {
-                    setPathState(22);
-                }
-                break;
-            case 22:
-                follower.follow(paths.line8);
-                setPathState(23);
-                break;
-            case 23:
                 if (!follower.isBusy()) {
                     setPathState(24);
                 }
@@ -294,5 +311,15 @@ public class Auto2tip_park extends OpMode {
     public void setPathState(int pState) {
         pathState = pState;
         pathTimer.reset();
+    }
+
+    @Override
+    public void stop() {
+        if (shooterSystem != null) {
+            shooterSystem.stop();
+        }
+        if (intake != null) {
+            intake.stop();
+        }
     }
 }
