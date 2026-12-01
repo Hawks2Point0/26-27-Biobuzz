@@ -135,6 +135,16 @@ public class Auto2tip_park extends OpMode {
      *  Changes will be overwritten when regenerated.                *
      * ============================================================= */
 
+    /* ============================================================= *
+     *                 Turtle Tracer — Auto-Generated                *
+     *                                                               *
+     *  Version: 2.7.1.                                              *
+     *  Copyright (c) 2026 Matthew Allen                             *
+     *                                                               *
+     *  THIS FILE IS AUTO-GENERATED — DO NOT EDIT MANUALLY.          *
+     *  Changes will be overwritten when regenerated.                *
+     * ============================================================= */
+
     public static class Paths {
 
         private static final PoseFactory p = PoseFactory.degrees();
@@ -161,14 +171,14 @@ public class Auto2tip_park extends OpMode {
                     ctx.pose(p.of(60.000, 11.000, 0.0)),
                     ctx.pose(p.of(33.169, 18.056, 0.0)),
                     ctx.pose(p.of(30.790, 17.862, 0.0)),
-                    ctx.pose(p.of(11.000, 11.000, 0.0))
+                    ctx.pose(p.of(16.491, 11.000, 0.0))
             ).linear(
                     ctx.heading(Math.toRadians(-90)),
                     ctx.heading(Math.toRadians(180))
             );
 
             moveshoot = curve(
-                    ctx.pose(p.of(11.000, 11.000, 0.0)),
+                    ctx.pose(p.of(16.491, 11.000, 0.0)),
                     ctx.pose(p.of(95.878, 40.642, 0.0)),
                     ctx.pose(p.of(62.528, 133.000, 0.0))
             ).linear(
@@ -202,6 +212,7 @@ public class Auto2tip_park extends OpMode {
             ).linear(ctx.heading(Math.toRadians(90)), ctx.heading(Math.toRadians(90)));
         }
     }
+
 
 
     // Path order: DriveToShoot -> intake -> moveshoot -> line4 -> line5 -> line6 -> park

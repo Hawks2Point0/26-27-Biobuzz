@@ -192,9 +192,9 @@ public class Blue_Teleop extends LinearOpMode {
     //   gain  0.0 = no compensation (fixed threshold)
     //   gain -1.0 = threshold goes DOWN as the battery drops
     // Watch "Intake Amps" with a full load on a fresh and a worn battery, then tune.
-    private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 10.45;  // tune at ~12V battery
+    private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 3.65;  // tune at ~12V battery
     private static final double VOLTAGE_COMP_GAIN = 1.0;
-    private static final double NOMINAL_VOLTAGE = 12.0;
+    private static final double NOMINAL_VOLTAGE = 11.75;
     private static final double MIN_VOLTAGE_CLAMP = 9.0;
     private static final double MAX_VOLTAGE_CLAMP = 14.0;
 

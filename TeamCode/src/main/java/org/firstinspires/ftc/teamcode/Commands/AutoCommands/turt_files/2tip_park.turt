@@ -1,0 +1,285 @@
+{
+  "version": "2.7.1",
+  "header": {
+    "info": "Created with Turtle Tracer",
+    "copyright": "Copyright 2026 Matthew Allen. Licensed under the Modified Apache License, Version 2.0.",
+    "link": "https://github.com/Mallen220/TurtleTracer"
+  },
+  "startPoint": {
+    "x": 60,
+    "y": 8,
+    "heading": "linear",
+    "locked": false,
+    "startDeg": -90,
+    "endDeg": 90
+  },
+  "lines": [
+    {
+      "id": "line-mx5938d9-ir60vm",
+      "name": "DriveToShoot",
+      "endPoint": {
+        "x": 60,
+        "y": 11,
+        "heading": "linear",
+        "startDeg": -90,
+        "endDeg": -90
+      },
+      "controlPoints": [],
+      "color": "#8CD6B8",
+      "eventMarkers": [],
+      "locked": false,
+      "waitBeforeMs": 0,
+      "waitAfterMs": 0,
+      "waitBeforeName": "",
+      "waitAfterName": "",
+      "hidden": false
+    },
+    {
+      "id": "mx594w47-dx3xro",
+      "name": "intake",
+      "endPoint": {
+        "x": 16.49141965678627,
+        "y": 11,
+        "heading": "linear",
+        "startDeg": -90,
+        "endDeg": 180
+      },
+      "controlPoints": [
+        {
+          "x": 33.16907511042244,
+          "y": 18.055517742195036
+        },
+        {
+          "x": 30.790459498778365,
+          "y": 17.861687135190216
+        }
+      ],
+      "color": "#7DCCCD",
+      "eventMarkers": [],
+      "waitBeforeMs": 0,
+      "waitAfterMs": 0,
+      "waitBeforeName": "",
+      "waitAfterName": ""
+    },
+    {
+      "id": "mx597k7s-ah1wff",
+      "name": "move/shoot",
+      "endPoint": {
+        "x": 62.527696044550645,
+        "y": 133,
+        "heading": "linear",
+        "startDeg": 180,
+        "endDeg": -90
+      },
+      "controlPoints": [
+        {
+          "x": 95.87846042429064,
+          "y": 40.64217919266992
+        }
+      ],
+      "color": "#DC5A88",
+      "eventMarkers": [],
+      "waitBeforeMs": 0,
+      "waitAfterMs": 0,
+      "waitBeforeName": "",
+      "waitAfterName": ""
+    },
+    {
+      "id": "mx599ap1-fskdkc",
+      "name": "",
+      "endPoint": {
+        "x": 49,
+        "y": 117.90795631825274,
+        "heading": "linear",
+        "startDeg": -90,
+        "endDeg": 90
+      },
+      "controlPoints": [
+        {
+          "x": 60,
+          "y": 119.01830622180414
+        }
+      ],
+      "color": "#957BBB",
+      "eventMarkers": [],
+      "waitBeforeMs": 0,
+      "waitAfterMs": 0,
+      "waitBeforeName": "",
+      "waitAfterName": ""
+    },
+    {
+      "id": "mx59hn23-e9vfx5",
+      "name": "",
+      "endPoint": {
+        "x": 49,
+        "y": 128.94227769110762,
+        "heading": "linear",
+        "startDeg": 90,
+        "endDeg": 90
+      },
+      "controlPoints": [],
+      "color": "#6DBCDB",
+      "eventMarkers": [],
+      "waitBeforeMs": 0,
+      "waitAfterMs": 0,
+      "waitBeforeName": "",
+      "waitAfterName": ""
+    },
+    {
+      "id": "mx59cks9-q2lvmi",
+      "name": "",
+      "endPoint": {
+        "x": 62.527696044550645,
+        "y": 133,
+        "heading": "linear",
+        "startDeg": 90,
+        "endDeg": 90
+      },
+      "controlPoints": [
+        {
+          "x": 58.728549141965686,
+          "y": 117.90795631825274
+        }
+      ],
+      "color": "#67BD67",
+      "eventMarkers": [],
+      "waitBeforeMs": 0,
+      "waitAfterMs": 0,
+      "waitBeforeName": "",
+      "waitAfterName": "",
+      "maxSpeed": 25
+    },
+    {
+      "id": "mx59gtdk-l8p8px",
+      "name": "park",
+      "endPoint": {
+        "x": 11,
+        "y": 117.90795631825274,
+        "heading": "linear",
+        "startDeg": 90,
+        "endDeg": 90
+      },
+      "controlPoints": [
+        {
+          "x": 46.5,
+          "y": 115.4804992199688
+        }
+      ],
+      "color": "#CC8A87",
+      "eventMarkers": [],
+      "waitBeforeMs": 0,
+      "waitAfterMs": 0,
+      "waitBeforeName": "",
+      "waitAfterName": ""
+    }
+  ],
+  "sequence": [
+    {
+      "kind": "path",
+      "lineId": "line-mx5938d9-ir60vm"
+    },
+    {
+      "kind": "wait",
+      "id": "mx59geul-9uh61e",
+      "name": "",
+      "durationMs": 1000,
+      "locked": false
+    },
+    {
+      "kind": "path",
+      "lineId": "mx594w47-dx3xro"
+    },
+    {
+      "kind": "path",
+      "lineId": "mx597k7s-ah1wff"
+    },
+    {
+      "kind": "wait",
+      "id": "mx59gbsp-oy4e9i",
+      "name": "",
+      "durationMs": 1000,
+      "locked": false
+    },
+    {
+      "kind": "path",
+      "lineId": "mx599ap1-fskdkc"
+    },
+    {
+      "kind": "path",
+      "lineId": "mx59hn23-e9vfx5"
+    },
+    {
+      "kind": "path",
+      "lineId": "mx59cks9-q2lvmi"
+    },
+    {
+      "kind": "wait",
+      "id": "mx59g2th-7pmzdi",
+      "name": "",
+      "durationMs": 1000,
+      "locked": false
+    },
+    {
+      "kind": "path",
+      "lineId": "mx59gtdk-l8p8px"
+    }
+  ],
+  "shapes": [
+    {
+      "id": "biobuzz-hive-red",
+      "name": "HiveRedSide",
+      "vertices": [
+        {
+          "x": 46.5,
+          "y": 92
+        },
+        {
+          "x": 46.5,
+          "y": 52
+        },
+        {
+          "x": 49,
+          "y": 52
+        },
+        {
+          "x": 49,
+          "y": 92
+        }
+      ],
+      "color": "#3f3f3f",
+      "fillColor": "#fca5a5",
+      "type": "obstacle"
+    },
+    {
+      "id": "biobuzz-hive-blue",
+      "name": "HiveBlueSide",
+      "vertices": [
+        {
+          "x": 95,
+          "y": 92
+        },
+        {
+          "x": 95,
+          "y": 52
+        },
+        {
+          "x": 97.5,
+          "y": 52
+        },
+        {
+          "x": 97.5,
+          "y": 92
+        }
+      ],
+      "color": "#3f3f3f",
+      "fillColor": "#fca5a5",
+      "type": "obstacle"
+    }
+  ],
+  "extraData": {
+    "allianceMirroring": {
+      "drawnFor": "RED",
+      "mirror": true
+    }
+  }
+}
