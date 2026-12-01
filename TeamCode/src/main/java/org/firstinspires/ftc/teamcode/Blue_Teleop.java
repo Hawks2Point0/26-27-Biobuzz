@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode;
 
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
@@ -7,10 +8,10 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.IMU;
-import com.qualcomm.robotcore.hardware.LED;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.sparkfun.SparkFunLEDStick;
 
@@ -55,10 +56,10 @@ public class Blue_Teleop extends LinearOpMode {
 
     // Shot presets (Cross = CLOSE, Triangle = FAR)
     // Each preset sets BOTH the flywheel speed and the hood angle
-    private static final double CLOSE_FLYSPEED = 1570;
+    private static final double CLOSE_FLYSPEED = 1450;
     private static final double CLOSE_HOOD = 0.275;
 
-    private static final double FAR_FLYSPEED = 1650;
+    private static final double FAR_FLYSPEED = 1490;
     private static final double FAR_HOOD = 0.35;
 
     private boolean previousHoodUp = false;
@@ -118,21 +119,40 @@ public class Blue_Teleop extends LinearOpMode {
     // LIMELIGHT AUTO AIM
     // =========================
 
-    private boolean IsAutoAming = false;
+    private boolean IsAutoAming = false;   // true while left bumper is held
+    private boolean aimed = false;         // inside the deadband (with hysteresis)
     private boolean limelightHasTarget = false;
 
     private double limelightTx = 0;
-    private double AutoPower = 0;   // signed turn power from the P controller
+    private double AutoPower = 0;          // signed turn power
 
-    // Proportional auto aim:  turn = AIM_KP * tx   (tx in degrees)
-    //   AIM_KP:           power per degree of error. Higher = snappier, too high = oscillation
-    //   AIM_MIN_POWER:    smallest turn power used, so the robot still moves near the target
-    //   AIM_MAX_POWER:    cap so big errors don't spin the robot too hard
-    //   AIM_DEADBAND_DEG: stop turning when within this many degrees
-    private static final double AIM_KP = 0.022;          // ~1/43.5, same as before
-    private static final double AIM_MIN_POWER = 0.10;
+    // tx rate (deg/s), measured between NEW camera frames, used as the D term
+    private double txRate = 0;
+    private double lastTx = 0;
+    private double lastLlTimestamp = -1;
+
+    // Only aim at this AprilTag. Blue goal = 20 in DECODE (obelisk tags are 21-23, so
+    // without this filter the robot can aim at the wrong thing).
+    // Set to -1 to accept anything the pipeline reports. VERIFY on your field.
+    private static final int TARGET_TAG_ID = 20;
+
+    // Ignore Limelight results older than this
+    private static final long MAX_STALENESS_MS = 100;
+
+    // turn = KP * tx + KD * txRate + KS * sign(tx)
+    //   AIM_KP:        power per degree of error. Too high = oscillation
+    //   AIM_KD:        damping. Raise if it overshoots / wobbles
+    //   AIM_KS:        friction boost so the robot actually moves near the target.
+    //                  Raise if it stalls a few degrees short
+    //   AIM_ENTER_DEG: counted as "aimed" inside this
+    //   AIM_EXIT_DEG:  starts moving again outside this (hysteresis, stops hunting)
+    //   AIM_MAX_POWER: cap on turn power
+    private static final double AIM_KP = 0.03;
+    private static final double AIM_KD = 0.001;
+    private static final double AIM_KS = 0.12;
+    private static final double AIM_ENTER_DEG = 1.5;
+    private static final double AIM_EXIT_DEG = 3.0;
     private static final double AIM_MAX_POWER = 0.6;
-    private static final double AIM_DEADBAND_DEG = 1.25;
 
     // =========================
     // LIMELIGHT DISTANCE
@@ -172,7 +192,7 @@ public class Blue_Teleop extends LinearOpMode {
     //   gain  0.0 = no compensation (fixed threshold)
     //   gain -1.0 = threshold goes DOWN as the battery drops
     // Watch "Intake Amps" with a full load on a fresh and a worn battery, then tune.
-    private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 3.45;  // tune at ~12V battery
+    private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 10.45;  // tune at ~12V battery
     private static final double VOLTAGE_COMP_GAIN = 1.0;
     private static final double NOMINAL_VOLTAGE = 12.0;
     private static final double MIN_VOLTAGE_CLAMP = 9.0;
@@ -204,6 +224,16 @@ public class Blue_Teleop extends LinearOpMode {
 
     @Override
     public void runOpMode() {
+
+        // =========================
+        // BULK CACHING
+        // =========================
+        // Without this every getVelocity()/getCurrent()/IMU read is its own hub
+        // transaction and the loop gets slow, which makes auto-aim sluggish and wobbly.
+
+        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
+            hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
+        }
 
         // =========================
         // HARDWARE MAPPING
@@ -246,6 +276,7 @@ public class Blue_Teleop extends LinearOpMode {
 
         limelight = hardwareMap.get(Limelight3A.class, "limelight");
 
+        limelight.setPollRateHz(100);
         limelight.pipelineSwitch(LIMELIGHT_PIPELINE);
         limelight.start();
 
@@ -387,8 +418,8 @@ public class Blue_Teleop extends LinearOpMode {
             }
 
         } finally {
-            limelight.stop();
-            ledOff();
+            // Stop motors FIRST. ledOff() has a 500 ms blocking wait, so doing it
+            // first left the robot driving for half a second after STOP.
             fl.setPower(0);
             fr.setPower(0);
             bl.setPower(0);
@@ -397,6 +428,9 @@ public class Blue_Teleop extends LinearOpMode {
             shooter.setVelocity(0);
             intake.setVelocity(0);
             transfur.setVelocity(0);
+
+            limelight.stop();
+            ledOff();
         }
     }
 
@@ -482,19 +516,62 @@ public class Blue_Teleop extends LinearOpMode {
 
         LLResult result = limelight.getLatestResult();
 
-        if (result != null && result.isValid()) {
+        boolean good = false;
+        double tx = 0, ty = 0;
 
-            limelightTx = result.getTx();
-            limelightTy = result.getTy();
+        // Reject missing, invalid, or stale results
+        if (result != null && result.isValid() && result.getStaleness() < MAX_STALENESS_MS) {
+
+            if (TARGET_TAG_ID < 0) {
+
+                tx = result.getTx();
+                ty = result.getTy();
+                good = true;
+
+            } else {
+
+                for (LLResultTypes.FiducialResult f : result.getFiducialResults()) {
+                    if (f.getFiducialId() == TARGET_TAG_ID) {
+                        tx = f.getTargetXDegrees();
+                        ty = f.getTargetYDegrees();
+                        good = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (good) {
+
+            double ts = result.getTimestamp();
+
+            // Only do rate / distance math on NEW camera frames
+            if (ts != lastLlTimestamp) {
+
+                if (lastLlTimestamp > 0 && ts > lastLlTimestamp) {
+                    txRate = (tx - lastTx) / ((ts - lastLlTimestamp) / 1000.0);
+                } else {
+                    txRate = 0;
+                }
+
+                lastTx = tx;
+                lastLlTimestamp = ts;
+
+                updateDistance(ty);
+            }
+
+            limelightTx = tx;
+            limelightTy = ty;
             limelightHasTarget = true;
-
-            updateDistance(limelightTy);
 
         } else {
 
             limelightTx = 0;
             limelightTy = 0;
             limelightHasTarget = false;
+
+            txRate = 0;
+            lastLlTimestamp = -1;
 
             // No target -> no valid distance. Reset filter so the next
             // reading doesn't blend with a stale value.
@@ -539,37 +616,45 @@ public class Blue_Teleop extends LinearOpMode {
     // =========================
     // HORIZONTAL AUTO AIM
     // =========================
+    // Positive tx = target to the right -> rotate right (positive rotate).
 
     private void auto_aim() {
 
         if (gamepad1.left_bumper) {
 
+            if (!IsAutoAming) aimed = false;   // fresh engage
             IsAutoAming = true;
 
             if (limelightHasTarget) {
 
                 double tx = limelightTx;
 
-                if (Math.abs(tx) <= AIM_DEADBAND_DEG) {
+                // Hysteresis: "aimed" inside ENTER, stay aimed until outside EXIT
+                if (Math.abs(tx) < AIM_ENTER_DEG) {
+                    aimed = true;
+                } else if (Math.abs(tx) > AIM_EXIT_DEG) {
+                    aimed = false;
+                }
+
+                if (aimed) {
 
                     AutoPower = 0;
 
                 } else {
 
-                    // P controller, then clamp magnitude between min and max
-                    double magnitude = Math.abs(AIM_KP * tx);
-                    magnitude = Math.max(AIM_MIN_POWER,
-                            Math.min(AIM_MAX_POWER, magnitude));
+                    double out = AIM_KP * tx
+                            + AIM_KD * txRate
+                            + AIM_KS * Math.signum(tx);
 
-                    AutoPower = Math.signum(tx) * magnitude;
+                    AutoPower = Math.max(-AIM_MAX_POWER,
+                            Math.min(AIM_MAX_POWER, out));
                 }
 
-                telemetry.addData("Auto Aim", "Active");
-                telemetry.addData("Auto Power", AutoPower);
-                telemetry.addData("TX", tx);
+                telemetry.addData("Auto Aim", aimed ? "AIMED" : "Turning");
 
             } else {
 
+                aimed = false;
                 AutoPower = 0;
 
                 telemetry.addData("Auto Aim", "No Target");
@@ -578,6 +663,7 @@ public class Blue_Teleop extends LinearOpMode {
         } else {
 
             IsAutoAming = false;
+            aimed = false;
             AutoPower = 0;
         }
     }
@@ -854,10 +940,12 @@ public class Blue_Teleop extends LinearOpMode {
         telemetry.addLine("=== LIMELIGHT ===");
 
         telemetry.addData("Auto Aiming", IsAutoAming);
+        telemetry.addData("Aimed", aimed);
         telemetry.addData("Limelight Target", limelightHasTarget);
-        telemetry.addData("TX", limelightTx);
-        telemetry.addData("TY", limelightTy);
-        telemetry.addData("Auto Power", AutoPower);
+        telemetry.addData("TX", "%.2f", limelightTx);
+        telemetry.addData("TX Rate (deg/s)", "%.1f", txRate);
+        telemetry.addData("TY", "%.2f", limelightTy);
+        telemetry.addData("Auto Power", "%.3f", AutoPower);
 
         telemetry.addLine("--- DISTANCE ---");
 

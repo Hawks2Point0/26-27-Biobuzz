@@ -1,27 +1,26 @@
-/* ============================================================= *
- *                 Turtle Tracer — Auto-Generated                *
- *                                                               *
- *  Version: 2.7.1.                                              *
- *  Copyright (c) 2026 Matthew Allen                             *
- *                                                               *
- *  THIS FILE IS AUTO-GENERATED — DO NOT EDIT MANUALLY.          *
- *  Changes will be overwritten when regenerated.                *
- * ============================================================= */
+/*
+ * =============================================================
+ *                 Turtle Tracer — Auto-Generated
+ *
+ *  Version: 2.7.1.
+ *  Copyright (c) 2026 Matthew Allen
+ *
+ *  THIS FILE IS AUTO-GENERATED — DO NOT EDIT MANUALLY.
+ * =============================================================
+ */
 
 package org.firstinspires.ftc.teamcode.Commands.AutoCommands;
 
 import static com.pedropathing.api.Paths.curve;
 import static com.pedropathing.api.Paths.line;
-import static com.pedropathing.api.Paths.path;
 
 import com.pedropathing.api.PoseFactory;
 import com.pedropathing.follower.Follower;
-import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
-import com.pedropathing.paths.interpolator.Interpolator;
+
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
-import com.qualcomm.robotcore.util.ElapsedTime;
+
 import com.turtletracerlib.auto.Alliance;
 import com.turtletracerlib.auto.AutoConfig;
 import com.turtletracerlib.auto.AutoContext;
@@ -29,133 +28,342 @@ import com.turtletracerlib.auto.AutoRegistry;
 import com.turtletracerlib.auto.AutoSelector;
 import com.turtletracerlib.auto.MirrorAxes;
 import com.turtletracerlib.auto.MirrorPolicy;
+
 import org.firstinspires.ftc.teamcode.Subsystems.ShooterSystem;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
+
+import com.qualcomm.robotcore.hardware.Servo;
 
 @Autonomous(name = "shoot_park", group = "Autonomous")
 public class shoot_park extends OpMode {
 
-    public Follower follower; // Pathing follower instance
+    // =========================
+    // PEDRO PATHING
+    // =========================
+
+    public Follower follower;
+
     private final PoseFactory p = PoseFactory.degrees();
-    private int pathState; // Current autonomous path state (state machine)
-    private ElapsedTime pathTimer; // Timer for path state machine
-    private Paths paths; // Paths defined in the Paths class
-    private AutoSelector<AutoContext> selector; // Alliance menu shown during init
-    private AutoContext ctx; // The alliance picked, to mirror the paths for
+
+    private int pathState = 0;
+
+    private Paths paths;
+
+    // =========================
+    // ALLIANCE SELECTOR
+    // =========================
+
+    private AutoSelector<AutoContext> selector;
+
+    private AutoContext ctx;
+
+    // =========================
+    // SHOOTER
+    // =========================
+
     private ShooterSystem shooterSystem;
+
+    // =========================
+    // FLOWER COLLECTOR (two servos, opposite sides)
+    // =========================
+    // Same setup as the teleops: right servo is reversed so both use the
+    // same position numbers. The collector is sent UP when PLAY is pressed
+    // (nothing is sent during init).
+
+    private Servo flowerLeft;
+    private Servo flowerRight;
+
+    private static final double FLOWER_DOWN = 0.525;
+    private static final double FLOWER_UP = 0.28;
+
+    // =========================
+    // INIT
+    // =========================
 
     @Override
     public void init() {
-        // ...
+
         telemetry.addData("Status", "Initialized");
         telemetry.update();
 
         follower = Constants.create(hardwareMap);
+
         shooterSystem = new ShooterSystem(this);
 
-        pathTimer = new ElapsedTime();
-        // Alliance menu: D-pad left/right picks the alliance before Start.
+        // Flower collector servos (no position command here, only setup)
+        flowerLeft = hardwareMap.get(Servo.class, "flowerLeft");
+        flowerRight = hardwareMap.get(Servo.class, "flowerRight");
+        flowerRight.setDirection(Servo.Direction.REVERSE);
+
+        // Alliance menu
         selector = new AutoSelector<>(
-                new AutoRegistry<AutoContext>().add("shoot_park", c -> c),
+                new AutoRegistry<AutoContext>()
+                        .add("shoot_park", c -> c),
+
                 AutoConfig.builder()
-                        .baseAlliance(Alliance.RED) // The side these paths are drawn for
-                        .mirrorPolicy(MirrorPolicy.FOLLOW_ALLIANCE) // Mirrored when the driver picks the other one
+                        .baseAlliance(Alliance.RED)
+                        .mirrorPolicy(MirrorPolicy.FOLLOW_ALLIANCE)
                         .mirrorAxes(MirrorAxes.BOTH)
                         .build()
         );
     }
 
+    // =========================
+    // INIT LOOP
+    // =========================
+
     @Override
     public void init_loop() {
-        selector.update(gamepad1, telemetry); // Draw the alliance menu
+
+        selector.update(gamepad1, telemetry);
     }
+
+    // =========================
+    // START
+    // =========================
 
     @Override
     public void start() {
-        ctx = selector.buildSelected(); // The alliance picked, and whether to mirror
-        follower.setPose(ctx.pose(p.of(9.000, 135.000, 0.000)));
-        paths = new Paths(follower, ctx); // Build paths for that alliance
+
+        ctx = selector.buildSelected();
+
+        follower.setPose(
+                p.of(8.000, 136.000, 0.000)
+        );
+
+        paths = new Paths(follower);
+
+        // FLOWER COLLECTOR UP
+        setFlower(false);
+
+        // SPIN UP SHOOTER IMMEDIATELY
+        shooterSystem.spinUp();
+
+        // Start at path state 0
+        pathState = 0;
     }
+
+    // =========================
+    // LOOP
+    // =========================
 
     @Override
     public void loop() {
-        follower.update(); // Update follower
-        shooterSystem.update(); // Run the shooter timing sequence
-        pathState = autonomousPathUpdate(); // Update autonomous state machine
 
-        // Log values to Driver Station
+        // Update Pedro
+        follower.update();
+
+        // Update shooter
+        shooterSystem.update();
+
+        // Update autonomous state machine
+        pathState = autonomousPathUpdate();
+
+        // =========================
+        // TELEMETRY
+        // =========================
+
         telemetry.addData("Path State", pathState);
-        telemetry.addData("X", follower.pose().x());
-        telemetry.addData("Y", follower.pose().y());
-        telemetry.addData("Heading", follower.pose().heading());
+
+        telemetry.addData(
+                "X",
+                follower.pose().x()
+        );
+
+        telemetry.addData(
+                "Y",
+                follower.pose().y()
+        );
+
+        telemetry.addData(
+                "Heading",
+                follower.pose().heading()
+        );
+
+        telemetry.addData(
+                "Shooter Velocity",
+                shooterSystem.getShooterVelocity()
+        );
+
+        telemetry.addData(
+                "Shooter Ready",
+                shooterSystem.isReady()
+        );
+
+        telemetry.addData(
+                "Shooting",
+                shooterSystem.isShooting()
+        );
+
         telemetry.update();
     }
+
+    // =========================
+    // FLOWER COLLECTOR
+    // =========================
+
+    private void setFlower(boolean down) {
+
+        double pos = down ? FLOWER_DOWN : FLOWER_UP;
+
+        flowerLeft.setPosition(pos);
+        flowerRight.setPosition(pos);
+    }
+
+    // =========================
+    // PATHS
+    // =========================
 
     public static class Paths {
 
         private static final PoseFactory p = PoseFactory.degrees();
         public Path DriveToShoot;
-        public Path line2;
+        public Path PARK;
 
-        public Paths(Follower follower, AutoContext ctx) {
+        public Paths(Follower follower) {
             DriveToShoot = curve(
-                    ctx.pose(p.of(9.000, 135.000, 0.0)),
-                    ctx.pose(p.of(34.654, 111.635, 0.0)),
-                    ctx.pose(p.of(60.000, 118.874, 0.0))
-            ).linear(
-                    ctx.heading(Math.toRadians(0)),
-                    ctx.heading(Math.toRadians(-90))
-            );
+                    p.of(8.000, 136.000, 0.0),
+                    p.of(33.100, 115.730, 0.0),
+                    p.of(60.019, 107.183, 0.0),
+                    p.of(62.246, 132.003, 0.0)
+            ).linear(Math.toRadians(0), Math.toRadians(90));
 
-            line2 = line(
-                    ctx.pose(p.of(60.000, 118.874, 0.0)),
-                    ctx.pose(p.of(12.085, 111.528, 0.0))
-            ).linear(
-                    ctx.heading(Math.toRadians(-90)),
-                    ctx.heading(Math.toRadians(-90))
-            );
+            PARK = curve(
+                    p.of(62.246, 132.003, 0.0),
+                    p.of(48.000, 104.000, 0.0),
+                    p.of(12.042, 118.604, 0.0)
+            ).linear(Math.toRadians(90), Math.toRadians(0));
         }
     }
 
+
+
+    // =========================
+    // AUTONOMOUS STATE MACHINE
+    // =========================
+
     public int autonomousPathUpdate() {
+
         switch (pathState) {
+
+            // =========================
+            // STATE 0
+            // DRIVE TO SHOOTING POSITION
+            // =========================
+
             case 0:
+
                 follower.follow(paths.DriveToShoot);
+
                 setPathState(1);
+
                 break;
+
+            // =========================
+            // STATE 1
+            // WAIT UNTIL DRIVE FINISHES
+            // =========================
+
             case 1:
+
                 if (!follower.isBusy()) {
+
                     setPathState(2);
                 }
+
                 break;
+
+            // =========================
+            // STATE 2
+            // START SHOOTING
+            // =========================
+
             case 2:
+
                 shooterSystem.startShoot();
+
                 setPathState(3);
+
                 break;
+
+            // =========================
+            // STATE 3
+            // WAIT FOR SHOOTING
+            // =========================
+
             case 3:
+
                 if (!shooterSystem.isShooting()) {
+
                     setPathState(4);
                 }
+
                 break;
+
+            // =========================
+            // STATE 4
+            // DRIVE TO PARK
+            // =========================
+
             case 4:
-                follower.follow(paths.line2);
+
+                follower.follow(paths.PARK);
+
                 setPathState(5);
+
                 break;
+
+            // =========================
+            // STATE 5
+            // WAIT FOR PARK
+            // =========================
+
             case 5:
+
                 if (!follower.isBusy()) {
+
                     setPathState(6);
                 }
+
                 break;
+
+            // =========================
+            // STATE 6
+            // FINISH
+            // =========================
+
             case 6:
+
+                shooterSystem.stop();
+
                 requestOpModeStop();
+
                 pathState = -1;
+
                 break;
         }
+
         return pathState;
     }
 
+    // =========================
+    // STATE SETTER
+    // =========================
+
     public void setPathState(int pState) {
+
         pathState = pState;
-        pathTimer.reset();
+    }
+
+    // =========================
+    // STOP
+    // =========================
+
+    @Override
+    public void stop() {
+
+        if (shooterSystem != null) {
+            shooterSystem.stop();
+        }
     }
 }

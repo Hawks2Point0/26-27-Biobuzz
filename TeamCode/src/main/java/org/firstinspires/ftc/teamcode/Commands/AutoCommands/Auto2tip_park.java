@@ -94,80 +94,84 @@ public class Auto2tip_park extends OpMode {
         telemetry.update();
     }
 
+    /* ============================================================= *
+     *                 Turtle Tracer — Auto-Generated                *
+     *                                                               *
+     *  Version: 2.7.1.                                              *
+     *  Copyright (c) 2026 Matthew Allen                             *
+     *                                                               *
+     *  THIS FILE IS AUTO-GENERATED — DO NOT EDIT MANUALLY.          *
+     *  Changes will be overwritten when regenerated.                *
+     * ============================================================= */
+
     public static class Paths {
 
         private static final PoseFactory p = PoseFactory.degrees();
         public Path DriveToShoot;
-        public Path line2;
-        public Path line3;
+        public Path intake;
+        public Path moveshoot;
         public Path line4;
         public Path line5;
         public Path line6;
-        public Path line7;
-        public Path line8;
+        public Path park;
 
         public Paths(Follower follower, AutoContext ctx) {
-            DriveToShoot = curve(
-                    ctx.pose(p.of(9.000, 25.000, 0.0)),
-                    ctx.pose(p.of(34.272, 24.990, 0.0)),
-                    ctx.pose(p.of(60.000, 25.000, 0.0))
-            ).linear(ctx.heading(Math.toRadians(0)), ctx.heading(Math.toRadians(90)));
-
-            line2 = line(
-                    ctx.pose(p.of(60.000, 25.000, 0.0)),
-                    ctx.pose(p.of(60.000, 10.000, 0.0))
+            // Max speeds are set through Constants.foresightConfig (Pedro's "Modifying Constants").
+            // If the build fails with "cannot find symbol ... foresightConfig", your Constants class needs a public static ForesightConfig foresightConfig that your Follower is built from.
+            DriveToShoot = line(
+                    ctx.pose(p.of(60.000, 8.000, 0.0)),
+                    ctx.pose(p.of(60.000, 11.000, 0.0))
             ).linear(
-                    ctx.heading(Math.toRadians(90)),
+                    ctx.heading(Math.toRadians(-90)),
+                    ctx.heading(Math.toRadians(-90))
+            );
+
+            intake = curve(
+                    ctx.pose(p.of(60.000, 11.000, 0.0)),
+                    ctx.pose(p.of(33.169, 18.056, 0.0)),
+                    ctx.pose(p.of(30.790, 17.862, 0.0)),
+                    ctx.pose(p.of(11.000, 11.000, 0.0))
+            ).linear(
+                    ctx.heading(Math.toRadians(-90)),
                     ctx.heading(Math.toRadians(180))
             );
 
-            line3 = curve(
-                    ctx.pose(p.of(60.000, 10.000, 0.0)),
-                    ctx.pose(p.of(36.303, 10.198, 0.0)),
-                    ctx.pose(p.of(10.000, 10.000, 0.0))
-            ).constant(ctx.heading(Math.toRadians(180)));
-
-            line4 = curve(
-                    ctx.pose(p.of(10.000, 10.000, 0.0)),
-                    ctx.pose(p.of(22.779, 66.562, 0.0)),
-                    ctx.pose(p.of(17.884, 92.077, 0.0)),
-                    ctx.pose(p.of(60.000, 120.884, 0.0))
+            moveshoot = curve(
+                    ctx.pose(p.of(11.000, 11.000, 0.0)),
+                    ctx.pose(p.of(95.878, 40.642, 0.0)),
+                    ctx.pose(p.of(62.528, 133.000, 0.0))
             ).linear(
                     ctx.heading(Math.toRadians(180)),
                     ctx.heading(Math.toRadians(-90))
             );
 
+            line4 = curve(
+                    ctx.pose(p.of(62.528, 133.000, 0.0)),
+                    ctx.pose(p.of(60.000, 119.018, 0.0)),
+                    ctx.pose(p.of(49.000, 117.908, 0.0))
+            ).linear(ctx.heading(Math.toRadians(-90)), ctx.heading(Math.toRadians(90)));
+
             line5 = line(
-                    ctx.pose(p.of(60.000, 120.884, 0.0)),
-                    ctx.pose(p.of(49.000, 120.884, 0.0))
-            ).linear(
-                    ctx.heading(Math.toRadians(90)),
-                    ctx.heading(Math.toRadians(90))
-            );
+                    ctx.pose(p.of(49.000, 117.908, 0.0)),
+                    ctx.pose(p.of(49.000, 128.942, 0.0))
+            ).linear(ctx.heading(Math.toRadians(90)), ctx.heading(Math.toRadians(90)));
 
-            line6 = line(
-                    ctx.pose(p.of(49.000, 120.884, 0.0)),
-                    ctx.pose(p.of(49.000, 128.770, 0.0))
-            ).linear(
-                    ctx.heading(Math.toRadians(90)),
-                    ctx.heading(Math.toRadians(90))
-            );
+            line6 = curve(
+                    ctx.pose(p.of(49.000, 128.942, 0.0)),
+                    ctx.pose(p.of(58.729, 117.908, 0.0)),
+                    ctx.pose(p.of(62.528, 133.000, 0.0))
+            )
+                    .linear(ctx.heading(Math.toRadians(90)), ctx.heading(Math.toRadians(90)))
+                    .with(Constants.foresightConfig.maxVelocityConstraint.at(25.0));
 
-            line7 = curve(
-                    ctx.pose(p.of(49.000, 128.770, 0.0)),
-                    ctx.pose(p.of(49.000, 119.456, 0.0)),
-                    ctx.pose(p.of(60.000, 123.592, 0.0))
-            ).linear(
-                    ctx.heading(Math.toRadians(90)),
-                    ctx.heading(Math.toRadians(-90))
-            );
-
-            line8 = line(
-                    ctx.pose(p.of(60.000, 123.592, 0.0)),
-                    ctx.pose(p.of(12.100, 115.726, 0.0))
-            ).tangent();
+            park = curve(
+                    ctx.pose(p.of(62.528, 133.000, 0.0)),
+                    ctx.pose(p.of(46.500, 115.480, 0.0)),
+                    ctx.pose(p.of(11.000, 117.908, 0.0))
+            ).linear(ctx.heading(Math.toRadians(90)), ctx.heading(Math.toRadians(90)));
         }
     }
+
 
     public int autonomousPathUpdate() {
         switch (pathState) {
