@@ -8,7 +8,7 @@
  *  Changes will be overwritten when regenerated.                *
  * ============================================================= */
 
-package org.firstinspires.ftc.teamcode.Commands.AutoCommands.turt_files;
+package org.firstinspires.ftc.teamcode.Commands.AutoCommands;
 
 import static com.pedropathing.api.Paths.curve;
 import static com.pedropathing.api.Paths.line;
