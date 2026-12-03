@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode;
 
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
@@ -7,10 +8,10 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.IMU;
-import com.qualcomm.robotcore.hardware.LED;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.sparkfun.SparkFunLEDStick;
 
@@ -19,47 +20,50 @@ import android.graphics.Color;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 
-@TeleOp(name = "red Teleop", group = "Robot")
-public class Red_Teleop extends LinearOpMode {
+@TeleOp(name = "Teleop", group = "Robot")
+public class Teleop extends LinearOpMode {
 
     // =========================
     // HARDWARE
     // =========================
 
-    private DcMotorEx br;
-    private DcMotorEx fr;
-    private DcMotorEx fl;
-    private DcMotorEx bl;
-
-    private DcMotorEx intake;
-    private DcMotorEx transfur;
-    private DcMotorEx shooter;
+    private DcMotorEx br, fr, fl, bl;
+    private DcMotorEx intake, transfur, shooter;
 
     private Servo hood;
-
-    private Servo flowerLeft;
-    private Servo flowerRight;
+    private Servo flowerLeft, flowerRight;
 
     private Limelight3A limelight;
     private IMU imu;
 
     // =========================
+    // ALLIANCE SELECTION
+    // =========================
+
+    private static final int RED_PIPELINE = 1;
+    private static final int BLUE_PIPELINE = 0;
+
+    private boolean redAlliance = false;
+    private int selectedPipeline = BLUE_PIPELINE;
+
+    private boolean previousAllianceLeft = false;
+    private boolean previousAllianceRight = false;
+
+    // =========================
     // HOOD SERVO
     // =========================
 
-    private double hoodPosition = 0.26;
+    private double hoodPosition = 0.16;
 
     private static final double HOOD_STEP = 0.025;
-    private static final double HOOD_MIN = 0.0;
-    private static final double HOOD_MAX = 0.5;
+    private static final double HOOD_MIN = 0.16;
+    private static final double HOOD_MAX = 0.35;
 
-    // Shot presets (Cross = CLOSE, Triangle = FAR)
-    // Each preset sets BOTH the flywheel speed and the hood angle
-    private static final double CLOSE_FLYSPEED = 1570;
-    private static final double CLOSE_HOOD = 0.275;
+    private static final double CLOSE_FLYSPEED = 1450;
+    private static final double CLOSE_HOOD = 0.16;
 
-    private static final double FAR_FLYSPEED = 1650;
-    private static final double FAR_HOOD = 0.35;
+    private static final double FAR_FLYSPEED = 1490;
+    private static final double FAR_HOOD = 0.25;
 
     private boolean previousHoodUp = false;
     private boolean previousHoodDown = false;
@@ -67,24 +71,20 @@ public class Red_Teleop extends LinearOpMode {
     private boolean previousTriangle = false;
 
     // =========================
-    // FLOWER COLLECTOR (two servos, opposite sides)
+    // FLOWER COLLECTOR
     // =========================
-    // Square toggles the collector between DOWN and UP.
-    // The right servo is reversed in code, so both servos use the SAME position
-    // numbers and move as mirror images. If they move the wrong way together,
-    // swap which one is reversed. Tune DOWN / UP for your mechanism.
 
     private static final double FLOWER_DOWN = 0.525;
-    private static final double FLOWER_UP = 0.28;
+    private static final double FLOWER_UP = 0.285;
 
     private boolean flowerDown = false;
     private boolean previousSquare = false;
 
     // =========================
-    // FLYWHEEL SETTINGS
+    // FLYWHEEL
     // =========================
 
-    private double flyspeed = 1650;
+    private double flyspeed = 1450;
 
     private static final double MIN_FLYSPEED = 0;
     private static final double MAX_FLYSPEED = 2600;
@@ -97,64 +97,59 @@ public class Red_Teleop extends LinearOpMode {
     // SHOOTER PIDF
     // =========================
 
-    private static final double SHOOTER_P = 81.8;
-    private static final double SHOOTER_I = 0.2;
+    private static final double SHOOTER_P = 85.8;
+    private static final double SHOOTER_I = 0.205;
     private static final double SHOOTER_D = 0;
     private static final double SHOOTER_F = 11.9588;
 
     // =========================
     // SPIN-UP TIMER
     // =========================
-    // Times how long the flywheel takes to get "ready" (within 100 ticks/sec of target).
-    // Starts whenever the shooter is NOT ready (start-up, speed change, dip after a shot)
-    // and stops the moment it becomes ready.
 
     private boolean spinUpTiming = false;
     private long spinUpStartNs = 0;
-    private double spinUpSeconds = 0;      // live while spinning up, final once ready
-    private double lastSpinUpSeconds = 0;  // most recent completed spin-up
+    private double spinUpSeconds = 0;
+    private double lastSpinUpSeconds = 0;
 
     // =========================
     // LIMELIGHT AUTO AIM
     // =========================
 
     private boolean IsAutoAming = false;
+    private boolean aimed = false;
     private boolean limelightHasTarget = false;
 
     private double limelightTx = 0;
-    private double AutoPower = 0;   // signed turn power from the P controller
+    private double AutoPower = 0;
 
-    // Proportional auto aim:  turn = AIM_KP * tx   (tx in degrees)
-    //   AIM_KP:           power per degree of error. Higher = snappier, too high = oscillation
-    //   AIM_MIN_POWER:    smallest turn power used, so the robot still moves near the target
-    //   AIM_MAX_POWER:    cap so big errors don't spin the robot too hard
-    //   AIM_DEADBAND_DEG: stop turning when within this many degrees
-    private static final double AIM_KP = 0.022;          // ~1/43.5, same as before
-    private static final double AIM_MIN_POWER = 0.10;
+    private double txRate = 0;
+    private double lastTx = 0;
+    private double lastLlTimestamp = -1;
+
+    private static final long MAX_STALENESS_MS = 100;
+
+    private static final double AIM_KP = 0.03;
+    private static final double AIM_KD = 0.001;
+    private static final double AIM_KS = 0.12;
+
+    private static final double AIM_ENTER_DEG = 1.5;
+    private static final double AIM_EXIT_DEG = 3.0;
     private static final double AIM_MAX_POWER = 0.6;
-    private static final double AIM_DEADBAND_DEG = 1.25;
 
     // =========================
     // LIMELIGHT DISTANCE
     // =========================
-    // TUNE THESE THREE VALUES FOR YOUR ROBOT (all in inches / degrees):
-    //  - CAMERA_HEIGHT_IN:       floor to the center of the Limelight lens
-    //  - TARGET_HEIGHT_IN:       floor to the center of the AprilTag / target
-    //  - CAMERA_MOUNT_ANGLE_DEG: how far the camera is tilted UP from horizontal
+
     private static final double CAMERA_HEIGHT_IN = 10.0;
     private static final double TARGET_HEIGHT_IN = 29.5;
     private static final double CAMERA_MOUNT_ANGLE_DEG = 45.0;
 
-    // Distance from the camera to the shooter / robot center (forward = positive).
-    // Set to 0 if you just want camera-to-target distance.
     private static final double CAMERA_FORWARD_OFFSET_IN = 0.0;
-
-    // Smoothing: 1.0 = no smoothing, lower = smoother but slower to react
     private static final double DISTANCE_FILTER_ALPHA = 0.3;
 
     private double limelightTy = 0;
-    private double distanceInches = 0;          // raw
-    private double filteredDistanceInches = 0;  // smoothed
+    private double distanceInches = 0;
+    private double filteredDistanceInches = 0;
     private boolean hasDistance = false;
 
     // =========================
@@ -163,48 +158,55 @@ public class Red_Teleop extends LinearOpMode {
 
     private boolean my_4_balls = false;
 
-    // Intake-full threshold is adjusted for battery voltage:
-    //   threshold = base * (NOMINAL_VOLTAGE / battery) ^ VOLTAGE_COMP_GAIN
-    //   gain  1.0 = threshold goes UP as the battery drops (current rises on a weak battery)
-    //   gain  0.0 = no compensation (fixed threshold)
-    //   gain -1.0 = threshold goes DOWN as the battery drops
-    // Watch "Intake Amps" with a full load on a fresh and a worn battery, then tune.
-    private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 3.45;  // tune at ~12V battery
+    private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 3.85;
     private static final double VOLTAGE_COMP_GAIN = 1.0;
-    private static final double NOMINAL_VOLTAGE = 12.0;
+    private static final double NOMINAL_VOLTAGE = 11.75;
     private static final double MIN_VOLTAGE_CLAMP = 9.0;
     private static final double MAX_VOLTAGE_CLAMP = 14.0;
 
     private VoltageSensor voltageSensor;
+
     private double batteryVoltage = NOMINAL_VOLTAGE;
     private double intakeStopAmps = INTAKE_STOP_AMPS_AT_NOMINAL;
 
     // =========================
-    // LED STICK (SparkFun Qwiic)
+    // LED STICK
     // =========================
 
     private SparkFunLEDStick led;
 
-    private static final int LED_BRIGHTNESS = 10;  // 0-31, keep low to save battery
+    private static final int LED_BRIGHTNESS = 10;
 
-    private static final int LED_COLOR_INTAKING = Color.rgb(255, 120, 0);  // orange
+    private static final int LED_COLOR_INTAKING =
+            Color.rgb(255, 120, 0);
+
     private static final int LED_COLOR_FULL = Color.GREEN;
     private static final int LED_COLOR_REVERSE = Color.RED;
     private static final int LED_COLOR_SHOOTING = Color.MAGENTA;
 
-    // Wait after sending "off" so the I2C write actually goes out before the opmode ends
     private static final long LED_OFF_DELAY_MS = 500;
 
-    private int lastLedColor = -1;  // so we only write to I2C when the color changes
+    private int lastLedColor = -1;
     private int lastControllerLedColor = -1;
-    private boolean ledOk = false;   // false = LED missing/failed, opmode keeps running without it
+
+    private boolean ledOk = false;
+
+    // =========================
+    // RUN OP MODE
+    // =========================
 
     @Override
     public void runOpMode() {
 
-        // =========================
+        // BULK CACHING
+
+        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
+            hub.setBulkCachingMode(
+                    LynxModule.BulkCachingMode.AUTO
+            );
+        }
+
         // HARDWARE MAPPING
-        // =========================
 
         shooter = hardwareMap.get(DcMotorEx.class, "shooter");
 
@@ -218,14 +220,15 @@ public class Red_Teleop extends LinearOpMode {
 
         hood = hardwareMap.get(Servo.class, "hood");
 
+        // Reset ONLY the hood servo as soon as INIT hardware mapping begins.
+        hood.setPosition(hoodPosition);
+
         flowerLeft = hardwareMap.get(Servo.class, "flowerLeft");
         flowerRight = hardwareMap.get(Servo.class, "flowerRight");
 
         imu = hardwareMap.get(IMU.class, "imu");
 
-        // =========================
-        // LED STICK SETUP
-        // =========================
+        // LED SETUP
 
         try {
             led = hardwareMap.get(SparkFunLEDStick.class, "led");
@@ -234,21 +237,18 @@ public class Red_Teleop extends LinearOpMode {
             ledOk = true;
         } catch (Exception e) {
             ledOk = false;
-            telemetry.addLine("LED stick NOT found - check config name 'led'");
+            telemetry.addLine("LED stick NOT found");
         }
 
-        // =========================
         // LIMELIGHT SETUP
-        // =========================
 
         limelight = hardwareMap.get(Limelight3A.class, "limelight");
 
-        limelight.pipelineSwitch(1);
+        limelight.setPollRateHz(100);
+        limelight.pipelineSwitch(BLUE_PIPELINE);
         limelight.start();
 
-        // =========================
         // DRIVETRAIN PIDF
-        // =========================
 
         br.setVelocityPIDFCoefficients(
                 1.0708, 0.1071, 0, 10.7087);
@@ -262,28 +262,25 @@ public class Red_Teleop extends LinearOpMode {
         bl.setVelocityPIDFCoefficients(
                 0.9999, 0.0999, 0, 9.999);
 
-        // =========================
         // FLYWHEEL PIDF
-        // =========================
 
         shooter.setVelocityPIDFCoefficients(
-                SHOOTER_P, SHOOTER_I, SHOOTER_D, SHOOTER_F);
+                SHOOTER_P,
+                SHOOTER_I,
+                SHOOTER_D,
+                SHOOTER_F
+        );
 
-        // =========================
         // MOTOR DIRECTIONS
-        // =========================
 
         bl.setDirection(DcMotor.Direction.REVERSE);
         fl.setDirection(DcMotor.Direction.REVERSE);
 
         intake.setDirection(DcMotor.Direction.REVERSE);
 
-        // Servos face opposite directions, so reverse one
         flowerRight.setDirection(Servo.Direction.REVERSE);
 
-        // =========================
         // MOTOR MODES
-        // =========================
 
         fl.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         fr.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
@@ -295,9 +292,7 @@ public class Red_Teleop extends LinearOpMode {
         intake.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         transfur.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
-        // =========================
         // ZERO POWER BEHAVIOR
-        // =========================
 
         bl.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         fl.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
@@ -313,17 +308,12 @@ public class Red_Teleop extends LinearOpMode {
         shooter.setZeroPowerBehavior(
                 DcMotor.ZeroPowerBehavior.FLOAT);
 
-        // =========================
-        // BATTERY VOLTAGE SENSOR
-        // =========================
-        // (intake-full threshold is computed each loop in updateBattery())
+        // BATTERY
 
         voltageSensor = hardwareMap.voltageSensor.iterator().next();
         updateBattery();
 
-        // =========================
-        // IMU INITIALIZATION
-        // =========================
+        // IMU
 
         imu.initialize(new IMU.Parameters(
                 new RevHubOrientationOnRobot(
@@ -333,11 +323,18 @@ public class Red_Teleop extends LinearOpMode {
         ));
 
         telemetry.addLine("Robot Initialized");
-        telemetry.addLine("Limelight starting...");
-        telemetry.addLine("Hood Servo Ready");
         telemetry.update();
 
-        waitForStart();
+        // =========================
+        // ALLIANCE INIT MENU
+        // =========================
+
+        while (!isStarted() && !isStopRequested()) {
+
+            allianceSelection();
+
+            sleep(20);
+        }
 
         if (isStopRequested()) {
             ledOff();
@@ -348,13 +345,8 @@ public class Red_Teleop extends LinearOpMode {
 
         imu.resetYaw();
 
-        // =========================
-        // SERVO START POSITIONS
-        // =========================
-        // Servos only move once PLAY is pressed (nothing is sent during init)
-
-        hood.setPosition(hoodPosition);
-        setFlower(false);   // flower collector UP
+        // FLOWER START POSITION (hood was already reset during INIT)
+        setFlower(false);
 
         // =========================
         // MAIN LOOP
@@ -365,27 +357,22 @@ public class Red_Teleop extends LinearOpMode {
             while (opModeIsActive()) {
 
                 updateBattery();
-
                 updateLimelight();
 
                 hoodControl();
-
                 flowerControl();
 
                 intake2();
-
                 shooter2();
 
                 updateLeds();
-
                 drivetrain();
 
                 telemetryUpdate();
             }
 
         } finally {
-            limelight.stop();
-            ledOff();
+
             fl.setPower(0);
             fr.setPower(0);
             bl.setPower(0);
@@ -394,11 +381,60 @@ public class Red_Teleop extends LinearOpMode {
             shooter.setVelocity(0);
             intake.setVelocity(0);
             transfur.setVelocity(0);
+
+            limelight.stop();
+            ledOff();
         }
     }
 
     // =========================
-    // HOOD CONTROL (+ SHOT PRESETS)
+    // ALLIANCE SELECTION
+    // =========================
+
+    private void allianceSelection() {
+
+        boolean left = gamepad1.dpad_left;
+        boolean right = gamepad1.dpad_right;
+
+        if (left && !previousAllianceLeft) {
+
+            redAlliance = true;
+            selectedPipeline = RED_PIPELINE;
+
+            limelight.pipelineSwitch(RED_PIPELINE);
+        }
+
+        if (right && !previousAllianceRight) {
+
+            redAlliance = false;
+            selectedPipeline = BLUE_PIPELINE;
+
+            limelight.pipelineSwitch(BLUE_PIPELINE);
+        }
+
+        previousAllianceLeft = left;
+        previousAllianceRight = right;
+
+        telemetry.addLine("===== ALLIANCE SELECTION =====");
+        telemetry.addLine("DPAD LEFT  = RED");
+        telemetry.addLine("DPAD RIGHT = BLUE");
+
+        telemetry.addData(
+                "Selected Alliance",
+                redAlliance ? "RED" : "BLUE"
+        );
+
+        telemetry.addData(
+                "Limelight Pipeline",
+                selectedPipeline
+        );
+
+        telemetry.addLine("Press PLAY when ready");
+        telemetry.update();
+    }
+
+    // =========================
+    // HOOD CONTROL
     // =========================
 
     private void hoodControl() {
@@ -408,23 +444,19 @@ public class Red_Teleop extends LinearOpMode {
         boolean cross = gamepad1.cross;
         boolean triangle = gamepad1.triangle;
 
-        // Manual fine adjustment: raise hood
         if (hoodUp && !previousHoodUp) {
             hoodPosition += HOOD_STEP;
         }
 
-        // Manual fine adjustment: lower hood
         if (hoodDown && !previousHoodDown) {
             hoodPosition -= HOOD_STEP;
         }
 
-        // Preset: Cross = CLOSE shot
         if (cross && !previousCross) {
             flyspeed = CLOSE_FLYSPEED;
             hoodPosition = CLOSE_HOOD;
         }
 
-        // Preset: Triangle = FAR shot
         if (triangle && !previousTriangle) {
             flyspeed = FAR_FLYSPEED;
             hoodPosition = FAR_HOOD;
@@ -435,7 +467,6 @@ public class Red_Teleop extends LinearOpMode {
         previousCross = cross;
         previousTriangle = triangle;
 
-        // Servo limits
         hoodPosition = Math.max(
                 HOOD_MIN,
                 Math.min(HOOD_MAX, hoodPosition)
@@ -447,7 +478,7 @@ public class Red_Teleop extends LinearOpMode {
     }
 
     // =========================
-    // FLOWER COLLECTOR CONTROL
+    // FLOWER COLLECTOR
     // =========================
 
     private void flowerControl() {
@@ -462,30 +493,75 @@ public class Red_Teleop extends LinearOpMode {
 
         setFlower(flowerDown);
 
-        telemetry.addData("Flower Collector", flowerDown ? "DOWN" : "UP");
+        telemetry.addData(
+                "Flower Collector",
+                flowerDown ? "DOWN" : "UP"
+        );
     }
 
     private void setFlower(boolean down) {
+
         double pos = down ? FLOWER_DOWN : FLOWER_UP;
+
         flowerLeft.setPosition(pos);
         flowerRight.setPosition(pos);
     }
 
     // =========================
     // LIMELIGHT UPDATE
+    // NO TAG ID FILTER
     // =========================
 
     private void updateLimelight() {
 
         LLResult result = limelight.getLatestResult();
 
-        if (result != null && result.isValid()) {
+        boolean good = false;
 
-            limelightTx = result.getTx();
-            limelightTy = result.getTy();
+        double tx = 0;
+        double ty = 0;
+
+        if (result != null &&
+                result.isValid() &&
+                result.getStaleness() < MAX_STALENESS_MS) {
+
+            if (!result.getFiducialResults().isEmpty()) {
+
+                LLResultTypes.FiducialResult target =
+                        result.getFiducialResults().get(0);
+
+                tx = target.getTargetXDegrees();
+                ty = target.getTargetYDegrees();
+
+                good = true;
+            }
+        }
+
+        if (good) {
+
+            double ts = result.getTimestamp();
+
+            if (ts != lastLlTimestamp) {
+
+                if (lastLlTimestamp > 0 && ts > lastLlTimestamp) {
+
+                    txRate = (tx - lastTx) /
+                            ((ts - lastLlTimestamp) / 1000.0);
+
+                } else {
+
+                    txRate = 0;
+                }
+
+                lastTx = tx;
+                lastLlTimestamp = ts;
+
+                updateDistance(ty);
+            }
+
+            limelightTx = tx;
+            limelightTy = ty;
             limelightHasTarget = true;
-
-            updateDistance(limelightTy);
 
         } else {
 
@@ -493,8 +569,9 @@ public class Red_Teleop extends LinearOpMode {
             limelightTy = 0;
             limelightHasTarget = false;
 
-            // No target -> no valid distance. Reset filter so the next
-            // reading doesn't blend with a stale value.
+            txRate = 0;
+            lastLlTimestamp = -1;
+
             hasDistance = false;
             distanceInches = 0;
             filteredDistanceInches = 0;
@@ -504,14 +581,15 @@ public class Red_Teleop extends LinearOpMode {
     // =========================
     // LIMELIGHT DISTANCE
     // =========================
-    // distance = (targetHeight - cameraHeight) / tan(cameraMountAngle + ty)
 
     private void updateDistance(double ty) {
 
-        double totalAngleRad = Math.toRadians(CAMERA_MOUNT_ANGLE_DEG + ty);
+        double totalAngleRad = Math.toRadians(
+                CAMERA_MOUNT_ANGLE_DEG + ty
+        );
+
         double tanAngle = Math.tan(totalAngleRad);
 
-        // Guard against divide-by-zero / negative angles (bad geometry or bad reading)
         if (tanAngle <= 0.01) {
             hasDistance = false;
             return;
@@ -522,24 +600,31 @@ public class Red_Teleop extends LinearOpMode {
                         + CAMERA_FORWARD_OFFSET_IN;
 
         if (!hasDistance) {
-            // First valid reading: start the filter here
+
             filteredDistanceInches = distanceInches;
+
         } else {
+
             filteredDistanceInches =
                     DISTANCE_FILTER_ALPHA * distanceInches
-                            + (1.0 - DISTANCE_FILTER_ALPHA) * filteredDistanceInches;
+                            + (1.0 - DISTANCE_FILTER_ALPHA)
+                            * filteredDistanceInches;
         }
 
         hasDistance = true;
     }
 
     // =========================
-    // HORIZONTAL AUTO AIM
+    // AUTO AIM
     // =========================
 
     private void auto_aim() {
 
         if (gamepad1.left_bumper) {
+
+            if (!IsAutoAming) {
+                aimed = false;
+            }
 
             IsAutoAming = true;
 
@@ -547,26 +632,40 @@ public class Red_Teleop extends LinearOpMode {
 
                 double tx = limelightTx;
 
-                if (Math.abs(tx) <= AIM_DEADBAND_DEG) {
+                if (Math.abs(tx) < AIM_ENTER_DEG) {
+
+                    aimed = true;
+
+                } else if (Math.abs(tx) > AIM_EXIT_DEG) {
+
+                    aimed = false;
+                }
+
+                if (aimed) {
 
                     AutoPower = 0;
 
                 } else {
 
-                    // P controller, then clamp magnitude between min and max
-                    double magnitude = Math.abs(AIM_KP * tx);
-                    magnitude = Math.max(AIM_MIN_POWER,
-                            Math.min(AIM_MAX_POWER, magnitude));
+                    double out =
+                            AIM_KP * tx
+                                    + AIM_KD * txRate
+                                    + AIM_KS * Math.signum(tx);
 
-                    AutoPower = Math.signum(tx) * magnitude;
+                    AutoPower = Math.max(
+                            -AIM_MAX_POWER,
+                            Math.min(AIM_MAX_POWER, out)
+                    );
                 }
 
-                telemetry.addData("Auto Aim", "Active");
-                telemetry.addData("Auto Power", AutoPower);
-                telemetry.addData("TX", tx);
+                telemetry.addData(
+                        "Auto Aim",
+                        aimed ? "AIMED" : "Turning"
+                );
 
             } else {
 
+                aimed = false;
                 AutoPower = 0;
 
                 telemetry.addData("Auto Aim", "No Target");
@@ -575,19 +674,19 @@ public class Red_Teleop extends LinearOpMode {
         } else {
 
             IsAutoAming = false;
+            aimed = false;
             AutoPower = 0;
         }
     }
 
     // =========================
-    // BATTERY VOLTAGE COMPENSATION
+    // BATTERY COMPENSATION
     // =========================
 
     private void updateBattery() {
 
         double v = voltageSensor.getVoltage();
 
-        // Ignore bad readings, keep the last good value
         if (v > 1.0) {
             batteryVoltage = v;
         }
@@ -599,7 +698,10 @@ public class Red_Teleop extends LinearOpMode {
 
         intakeStopAmps =
                 INTAKE_STOP_AMPS_AT_NOMINAL
-                        * Math.pow(NOMINAL_VOLTAGE / clamped, VOLTAGE_COMP_GAIN);
+                        * Math.pow(
+                        NOMINAL_VOLTAGE / clamped,
+                        VOLTAGE_COMP_GAIN
+                );
     }
 
     // =========================
@@ -618,16 +720,21 @@ public class Red_Teleop extends LinearOpMode {
         }
 
         if (gamepad1.right_bumper) {
+
             my_4_balls = false;
 
-        } else if (intake.getCurrent(CurrentUnit.AMPS) > intakeStopAmps) {
+        } else if (intake.getCurrent(CurrentUnit.AMPS) >
+                intakeStopAmps) {
+
             my_4_balls = true;
         }
 
         if (my_4_balls) {
+
             intake.setVelocity(0);
 
         } else {
+
             intake.setVelocity(2400);
         }
     }
@@ -641,56 +748,76 @@ public class Red_Teleop extends LinearOpMode {
         int color;
 
         if (gamepad1.share) {
-            color = LED_COLOR_REVERSE;      // spitting balls out
+
+            color = LED_COLOR_REVERSE;
 
         } else if (my_4_balls) {
-            color = LED_COLOR_FULL;         // intake full / locked out
+
+            color = LED_COLOR_FULL;
 
         } else if (gamepad1.right_bumper) {
-            color = LED_COLOR_SHOOTING;     // feeding the shooter
+
+            color = LED_COLOR_SHOOTING;
 
         } else {
-            color = LED_COLOR_INTAKING;     // intaking, not full yet
+
+            color = LED_COLOR_INTAKING;
         }
 
         updateControllerLeds(color);
 
-        // Only talk to the LED stick when something actually changed
         if (ledOk && color != lastLedColor) {
+
             try {
+
                 led.setColor(color);
                 lastLedColor = color;
+
             } catch (Exception e) {
-                ledOk = false;  // give up on the LED, never crash the opmode
+
+                ledOk = false;
             }
         }
     }
 
     private void updateControllerLeds(int color) {
+
         if (color == lastControllerLedColor) return;
 
         double red = Color.red(color) / 255.0;
         double green = Color.green(color) / 255.0;
         double blue = Color.blue(color) / 255.0;
-        gamepad1.setLedColor(red, green, blue, Gamepad.LED_DURATION_CONTINUOUS);
-        gamepad2.setLedColor(red, green, blue, Gamepad.LED_DURATION_CONTINUOUS);
+
+        gamepad1.setLedColor(
+                red, green, blue,
+                Gamepad.LED_DURATION_CONTINUOUS
+        );
+
+        gamepad2.setLedColor(
+                red, green, blue,
+                Gamepad.LED_DURATION_CONTINUOUS
+        );
+
         lastControllerLedColor = color;
     }
 
     private void ledOff() {
+
         if (!ledOk) return;
+
         try {
+
             led.turnAllOff();
 
-            // Wait for the I2C write to go out. Uses a timer instead of sleep()
-            // because sleep() can return instantly once a stop has been requested.
-            long end = System.nanoTime() + LED_OFF_DELAY_MS * 1_000_000L;
+            long end = System.nanoTime()
+                    + LED_OFF_DELAY_MS * 1_000_000L;
+
             while (System.nanoTime() < end) {
-                // wait
+                // Wait for I2C write
             }
 
-            // Send it again in case the first write was dropped
             led.turnAllOff();
+
         } catch (Exception ignored) {
         }
     }
@@ -699,11 +826,10 @@ public class Red_Teleop extends LinearOpMode {
     // SHOOTER AND TRANSFER
     // =========================
 
-    // Spin-up timer: runs while the shooter is not ready, stops when it becomes ready
     private void updateSpinUpTimer(boolean shooterReady) {
 
-        // Shooter off -> nothing to time
         if (flyspeed <= 0) {
+
             spinUpTiming = false;
             spinUpSeconds = 0;
             return;
@@ -712,16 +838,21 @@ public class Red_Teleop extends LinearOpMode {
         if (!shooterReady) {
 
             if (!spinUpTiming) {
+
                 spinUpTiming = true;
                 spinUpStartNs = System.nanoTime();
             }
 
-            spinUpSeconds = (System.nanoTime() - spinUpStartNs) / 1e9;
+            spinUpSeconds =
+                    (System.nanoTime() - spinUpStartNs) / 1e9;
 
         } else if (spinUpTiming) {
 
             spinUpTiming = false;
-            spinUpSeconds = (System.nanoTime() - spinUpStartNs) / 1e9;
+
+            spinUpSeconds =
+                    (System.nanoTime() - spinUpStartNs) / 1e9;
+
             lastSpinUpSeconds = spinUpSeconds;
         }
     }
@@ -751,7 +882,8 @@ public class Red_Teleop extends LinearOpMode {
 
         shooter.setVelocity(flyspeed);
 
-        boolean shooterReady = actualShooterVelocity >= flyspeed - 100;
+        boolean shooterReady =
+                actualShooterVelocity >= flyspeed - 100;
 
         updateSpinUpTimer(shooterReady);
 
@@ -782,25 +914,16 @@ public class Red_Teleop extends LinearOpMode {
         auto_aim();
 
         if (IsAutoAming && limelightHasTarget) {
-
-            rotate = AutoPower;   // already signed and deadbanded
+            rotate = AutoPower;
         }
 
         if (gamepad1.options) {
 
-            drive(
-                    forward,
-                    right,
-                    rotate
-            );
+            drive(forward, right, rotate);
 
         } else {
 
-            drive_relative(
-                    forward,
-                    right,
-                    rotate
-            );
+            drive_relative(forward, right, rotate);
         }
     }
 
@@ -810,16 +933,24 @@ public class Red_Teleop extends LinearOpMode {
 
     private void telemetryUpdate() {
 
+        telemetry.addLine("=== ALLIANCE ===");
+
+        telemetry.addData(
+                "Alliance",
+                redAlliance ? "RED" : "BLUE"
+        );
+
+        telemetry.addData(
+                "Limelight Pipeline",
+                selectedPipeline
+        );
+
         telemetry.addLine("=== FLYWHEEL ===");
 
         telemetry.addData("Target Speed", flyspeed);
         telemetry.addData("Actual Speed", shooter.getVelocity());
 
-        telemetry.addData(
-                "Shooter Control",
-                "VELOCITY HOLD"
-        );
-
+        telemetry.addData("Shooter Control", "VELOCITY HOLD");
         telemetry.addData("Shooter Power", shooter.getPower());
 
         telemetry.addData(
@@ -836,10 +967,18 @@ public class Red_Teleop extends LinearOpMode {
         telemetry.addData(
                 "Spin-Up Timer",
                 spinUpTiming
-                        ? String.format("%.2f s (spinning up...)", spinUpSeconds)
-                        : "READY");
+                        ? String.format(
+                        "%.2f s (spinning up...)",
+                        spinUpSeconds
+                )
+                        : "READY"
+        );
 
-        telemetry.addData("Last Spin-Up (s)", "%.2f", lastSpinUpSeconds);
+        telemetry.addData(
+                "Last Spin-Up (s)",
+                "%.2f",
+                lastSpinUpSeconds
+        );
 
         telemetry.addData(
                 "Shooter Current",
@@ -851,19 +990,44 @@ public class Red_Teleop extends LinearOpMode {
         telemetry.addLine("=== LIMELIGHT ===");
 
         telemetry.addData("Auto Aiming", IsAutoAming);
+        telemetry.addData("Aimed", aimed);
         telemetry.addData("Limelight Target", limelightHasTarget);
-        telemetry.addData("TX", limelightTx);
-        telemetry.addData("TY", limelightTy);
-        telemetry.addData("Auto Power", AutoPower);
+
+        telemetry.addData("TX", "%.2f", limelightTx);
+        telemetry.addData("TX Rate (deg/s)", "%.1f", txRate);
+        telemetry.addData("TY", "%.2f", limelightTy);
+        telemetry.addData("Auto Power", "%.3f", AutoPower);
 
         telemetry.addLine("--- DISTANCE ---");
 
         if (hasDistance) {
-            telemetry.addData("Distance (in)", "%.1f", filteredDistanceInches);
-            telemetry.addData("Distance (cm)", "%.1f", filteredDistanceInches * 2.54);
-            telemetry.addData("Distance (ft)", "%.2f", filteredDistanceInches / 12.0);
-            telemetry.addData("Distance Raw (in)", "%.1f", distanceInches);
+
+            telemetry.addData(
+                    "Distance (in)",
+                    "%.1f",
+                    filteredDistanceInches
+            );
+
+            telemetry.addData(
+                    "Distance (cm)",
+                    "%.1f",
+                    filteredDistanceInches * 2.54
+            );
+
+            telemetry.addData(
+                    "Distance (ft)",
+                    "%.2f",
+                    filteredDistanceInches / 12.0
+            );
+
+            telemetry.addData(
+                    "Distance Raw (in)",
+                    "%.1f",
+                    distanceInches
+            );
+
         } else {
+
             telemetry.addData("Distance", "NO TARGET");
         }
 
@@ -883,17 +1047,19 @@ public class Red_Teleop extends LinearOpMode {
 
         telemetry.addData("Intake Current Lockout", my_4_balls);
         telemetry.addData("Battery (V)", "%.2f", batteryVoltage);
-        telemetry.addData("Intake Stop Threshold (A)", "%.2f", intakeStopAmps);
+
+        telemetry.addData(
+                "Intake Stop Threshold (A)",
+                "%.2f",
+                intakeStopAmps
+        );
 
         telemetry.addData(
                 "Transfer Velocity",
                 transfur.getVelocity()
         );
 
-        telemetry.addData(
-                "Hood Position",
-                hoodPosition
-        );
+        telemetry.addData("Hood Position", hoodPosition);
 
         telemetry.addData(
                 "Yaw",
@@ -974,3 +1140,4 @@ public class Red_Teleop extends LinearOpMode {
         br.setPower(backRightPower / maxPower);
     }
 }
+
