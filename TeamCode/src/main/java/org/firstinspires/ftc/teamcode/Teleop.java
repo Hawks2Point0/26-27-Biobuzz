@@ -208,7 +208,7 @@ public class Teleop extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-
+        hoodPosition = 0.16;
         // BULK CACHING
 
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
@@ -255,7 +255,7 @@ public class Teleop extends LinearOpMode {
 
         limelight = hardwareMap.get(Limelight3A.class, "limelight");
 
-        limelight.setPollRateHz(100);
+        limelight.setPollRateHz(125);
         limelight.pipelineSwitch(BLUE_PIPELINE);
         limelight.start();
 
