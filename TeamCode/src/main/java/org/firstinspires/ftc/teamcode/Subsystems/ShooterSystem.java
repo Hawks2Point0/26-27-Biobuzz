@@ -13,8 +13,8 @@ public class ShooterSystem {
     // SHOOTER SETTINGS
     // =========================
 
-    private static final double FLYSPEED = 1450;
-    private static final double HOOD_POS = 0.16;
+    private static final double FLYSPEED = 1425;
+    private static final double HOOD_POS = 0.2;
 
     private static final double SPEED_TOLERANCE = 75;
 

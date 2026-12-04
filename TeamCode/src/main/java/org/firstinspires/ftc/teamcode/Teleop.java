@@ -60,10 +60,10 @@ public class Teleop extends LinearOpMode {
     private static final double HOOD_MAX = 0.5;
 
     private static final double CLOSE_FLYSPEED = 1450;
-    private static final double CLOSE_HOOD = 0.275;
+    private static final double CLOSE_HOOD = 0.2;
 
     private static final double FAR_FLYSPEED = 1490;
-    private static final double FAR_HOOD = 0.35;
+    private static final double FAR_HOOD = 0.3;
 
     private boolean previousHoodUp = false;
     private boolean previousHoodDown = false;
@@ -131,15 +131,15 @@ public class Teleop extends LinearOpMode {
     private double lastTx = 0;
     private double lastLlTimestamp = -1;
 
-    private static final long MAX_STALENESS_MS = 100;
+    private static final long MAX_STALENESS_MS = 50;
 
-    private static final double AIM_KP = 0.025;
+    private static final double AIM_KP = 0.02;
     private static final double AIM_KD = 0.001;
     private static final double AIM_KS = 0.12;
 
-    private static final double AIM_ENTER_DEG = 1.5;
+    private static final double AIM_ENTER_DEG = 2;
     private static final double AIM_EXIT_DEG = 3.0;
-    private static final double AIM_MAX_POWER = 0.75;
+    private static final double AIM_MAX_POWER = 0.65;
 
     // =========================
     // LIMELIGHT DISTANCE
@@ -169,7 +169,7 @@ public class Teleop extends LinearOpMode {
 
     private boolean my_4_balls = false;
 
-    private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 3.85;
+    private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 4.85;
     private static final double VOLTAGE_COMP_GAIN = 1.0;
     private static final double NOMINAL_VOLTAGE = 11.75;
     private static final double MIN_VOLTAGE_CLAMP = 9.0;

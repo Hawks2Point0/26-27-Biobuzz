@@ -29,5 +29,4 @@ android {
 
 dependencies {
     implementation project(':FtcRobotController')
-    implementation "com.bylazar:ftcontrol:1.0.20"
 }
