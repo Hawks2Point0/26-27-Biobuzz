@@ -85,7 +85,7 @@ public class shoot_park_park_zone extends OpMode {
 
     @Override
     public void init() {
-
+        pathTimer = new ElapsedTime();
         telemetry.addData("Status", "Initialized");
         telemetry.update();
 
@@ -278,36 +278,27 @@ public class shoot_park_park_zone extends OpMode {
 
             // =========================
             // STATE 2
-            // START SHOOTING
+            // WAIT 15 SECONDS, THEN START SHOOTING
             // =========================
 
             case 2:
-
-                if (pathTimer.milliseconds() > 15000) {
-                    
+                if (pathTimer.milliseconds() > 9000) {
                     shooterSystem.startShoot();
-                }
-
-                if (!shooterSystem.isShooting()) {
-
                     setPathState(3);
                 }
-
                 break;
 
             // =========================
             // STATE 3
-            // WAIT FOR SHOOTING
+            // WAIT FOR SHOOTING TO FINISH
             // =========================
 
             case 3:
-
-                if (!follower.isBusy()) {
-
+                if (!shooterSystem.isShooting()) {
                     setPathState(4);
                 }
-
                 break;
+
 
             // =========================
             // STATE 4
@@ -362,6 +353,7 @@ public class shoot_park_park_zone extends OpMode {
     public void setPathState(int pState) {
 
         pathState = pState;
+        pathTimer.reset();
     }
 
     // =========================
