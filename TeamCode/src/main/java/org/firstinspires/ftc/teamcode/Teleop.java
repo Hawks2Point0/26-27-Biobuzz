@@ -56,14 +56,14 @@ public class Teleop extends LinearOpMode {
     private double hoodPosition = 0.16;
 
     private static final double HOOD_STEP = 0.025;
-    private static final double HOOD_MIN = 0.16;
-    private static final double HOOD_MAX = 0.35;
+    private static final double HOOD_MIN = 0.0;
+    private static final double HOOD_MAX = 0.5;
 
     private static final double CLOSE_FLYSPEED = 1450;
-    private static final double CLOSE_HOOD = 0.16;
+    private static final double CLOSE_HOOD = 0.275;
 
     private static final double FAR_FLYSPEED = 1490;
-    private static final double FAR_HOOD = 0.25;
+    private static final double FAR_HOOD = 0.35;
 
     private boolean previousHoodUp = false;
     private boolean previousHoodDown = false;
@@ -89,6 +89,11 @@ public class Teleop extends LinearOpMode {
     private static final double MIN_FLYSPEED = 0;
     private static final double MAX_FLYSPEED = 2600;
     private static final double SPEED_STEP = 25;
+
+    // Automatic distance-based flywheel control starts enabled.
+    // Press LEFT STICK to toggle AUTO/MANUAL mode.
+    private boolean autoFlywheel = true;
+    private boolean previousAutoFlywheelButton = false;
 
     private boolean previousUp = false;
     private boolean previousDown = false;
@@ -128,13 +133,13 @@ public class Teleop extends LinearOpMode {
 
     private static final long MAX_STALENESS_MS = 100;
 
-    private static final double AIM_KP = 0.03;
+    private static final double AIM_KP = 0.025;
     private static final double AIM_KD = 0.001;
     private static final double AIM_KS = 0.12;
 
     private static final double AIM_ENTER_DEG = 1.5;
     private static final double AIM_EXIT_DEG = 3.0;
-    private static final double AIM_MAX_POWER = 0.6;
+    private static final double AIM_MAX_POWER = 0.75;
 
     // =========================
     // LIMELIGHT DISTANCE
@@ -146,6 +151,12 @@ public class Teleop extends LinearOpMode {
 
     private static final double CAMERA_FORWARD_OFFSET_IN = 0.0;
     private static final double DISTANCE_FILTER_ALPHA = 0.3;
+
+    // Distance-to-speed calibration points. Tune these on the actual robot.
+    // At/below the near distance, use CLOSE_FLYSPEED.
+    // At/above the far distance, use FAR_FLYSPEED.
+    private static final double AUTO_SPEED_NEAR_DISTANCE_IN = 24.0;
+    private static final double AUTO_SPEED_FAR_DISTANCE_IN = 120.0;
 
     private double limelightTy = 0;
     private double distanceInches = 0;
@@ -197,7 +208,7 @@ public class Teleop extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-
+        hoodPosition = 0.16;
         // BULK CACHING
 
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
@@ -244,7 +255,7 @@ public class Teleop extends LinearOpMode {
 
         limelight = hardwareMap.get(Limelight3A.class, "limelight");
 
-        limelight.setPollRateHz(100);
+        limelight.setPollRateHz(125);
         limelight.pipelineSwitch(BLUE_PIPELINE);
         limelight.start();
 
@@ -444,22 +455,38 @@ public class Teleop extends LinearOpMode {
         boolean cross = gamepad1.cross;
         boolean triangle = gamepad1.triangle;
 
-        if (hoodUp && !previousHoodUp) {
-            hoodPosition += HOOD_STEP;
-        }
+        // Hold LEFT BUMPER for auto-aim. While it is held and the Limelight
+        // has a valid distance, automatically adjust the hood for that range.
+        // If the target is lost, keep the last hood position until it returns.
+        boolean autoHoodRequested = gamepad1.left_bumper;
 
-        if (hoodDown && !previousHoodDown) {
-            hoodPosition -= HOOD_STEP;
-        }
+        if (autoHoodRequested) {
+            if (hasDistance) {
+                hoodPosition = calculateAutoHoodPosition(filteredDistanceInches);
+            }
+        } else {
+            // Manual hood controls are used when auto-aim is not held.
+            if (hoodUp && !previousHoodUp) {
+                hoodPosition += HOOD_STEP;
+            }
 
-        if (cross && !previousCross) {
-            flyspeed = CLOSE_FLYSPEED;
-            hoodPosition = CLOSE_HOOD;
-        }
+            if (hoodDown && !previousHoodDown) {
+                hoodPosition -= HOOD_STEP;
+            }
 
-        if (triangle && !previousTriangle) {
-            flyspeed = FAR_FLYSPEED;
-            hoodPosition = FAR_HOOD;
+            if (cross && !previousCross) {
+                // Close preset is a manual override of distance-based speed.
+                autoFlywheel = false;
+                flyspeed = CLOSE_FLYSPEED;
+                hoodPosition = CLOSE_HOOD;
+            }
+
+            if (triangle && !previousTriangle) {
+                // Far preset is a manual override of distance-based speed.
+                autoFlywheel = false;
+                flyspeed = FAR_FLYSPEED;
+                hoodPosition = FAR_HOOD;
+            }
         }
 
         previousHoodUp = hoodUp;
@@ -474,7 +501,33 @@ public class Teleop extends LinearOpMode {
 
         hood.setPosition(hoodPosition);
 
-        telemetry.addData("Hood Position", "%.2f", hoodPosition);
+        telemetry.addData("Hood Position", "%.3f", hoodPosition);
+        telemetry.addData(
+                "Hood Mode",
+                autoHoodRequested
+                        ? (hasDistance ? "AUTO (distance)" : "AUTO (waiting for target)")
+                        : "MANUAL"
+        );
+    }
+
+    // Interpolate hood servo position between the close and far presets
+    // using the same calibrated distance range as automatic flywheel speed.
+    private double calculateAutoHoodPosition(double distanceInches) {
+
+        if (AUTO_SPEED_FAR_DISTANCE_IN <= AUTO_SPEED_NEAR_DISTANCE_IN) {
+            return CLOSE_HOOD;
+        }
+
+        double clampedDistance = Math.max(
+                AUTO_SPEED_NEAR_DISTANCE_IN,
+                Math.min(AUTO_SPEED_FAR_DISTANCE_IN, distanceInches)
+        );
+
+        double distanceFraction =
+                (clampedDistance - AUTO_SPEED_NEAR_DISTANCE_IN)
+                        / (AUTO_SPEED_FAR_DISTANCE_IN - AUTO_SPEED_NEAR_DISTANCE_IN);
+
+        return CLOSE_HOOD + distanceFraction * (FAR_HOOD - CLOSE_HOOD);
     }
 
     // =========================
@@ -857,21 +910,55 @@ public class Teleop extends LinearOpMode {
         }
     }
 
+    private double calculateAutoFlywheelSpeed(double distanceInches) {
+
+        // Clamp distance to the calibrated interval.
+        double clampedDistance = Math.max(
+                AUTO_SPEED_NEAR_DISTANCE_IN,
+                Math.min(AUTO_SPEED_FAR_DISTANCE_IN, distanceInches)
+        );
+
+        // Linear interpolation between the close and far shooter presets.
+        double distanceFraction =
+                (clampedDistance - AUTO_SPEED_NEAR_DISTANCE_IN)
+                        / (AUTO_SPEED_FAR_DISTANCE_IN
+                        - AUTO_SPEED_NEAR_DISTANCE_IN);
+
+        return CLOSE_FLYSPEED
+                + distanceFraction * (FAR_FLYSPEED - CLOSE_FLYSPEED);
+    }
+
     private void shooter2() {
+
+        // LEFT STICK button toggles automatic distance-based speed.
+        boolean autoButton = gamepad1.left_stick_button;
+        if (autoButton && !previousAutoFlywheelButton) {
+            autoFlywheel = !autoFlywheel;
+        }
+        previousAutoFlywheelButton = autoButton;
 
         boolean up = gamepad1.dpad_up;
         boolean down = gamepad1.dpad_down;
 
+        // Manual D-pad adjustment disables AUTO until it is toggled back on.
         if (up && !previousUp) {
+            autoFlywheel = false;
             flyspeed += SPEED_STEP;
         }
 
         if (down && !previousDown) {
+            autoFlywheel = false;
             flyspeed -= SPEED_STEP;
         }
 
         previousUp = up;
         previousDown = down;
+
+        // Update target speed only when AUTO is enabled and distance is valid.
+        // If the target is lost, hold the last flywheel target speed.
+        if (autoFlywheel && hasDistance) {
+            flyspeed = calculateAutoFlywheelSpeed(filteredDistanceInches);
+        }
 
         flyspeed = Math.max(
                 MIN_FLYSPEED,
@@ -947,6 +1034,12 @@ public class Teleop extends LinearOpMode {
 
         telemetry.addLine("=== FLYWHEEL ===");
 
+        telemetry.addData(
+                "Flywheel Mode",
+                autoFlywheel ? "AUTO (distance)" : "MANUAL"
+        );
+        telemetry.addData("Auto Speed Near (in)", AUTO_SPEED_NEAR_DISTANCE_IN);
+        telemetry.addData("Auto Speed Far (in)", AUTO_SPEED_FAR_DISTANCE_IN);
         telemetry.addData("Target Speed", flyspeed);
         telemetry.addData("Actual Speed", shooter.getVelocity());
 
@@ -1059,7 +1152,15 @@ public class Teleop extends LinearOpMode {
                 transfur.getVelocity()
         );
 
-        telemetry.addData("Hood Position", hoodPosition);
+        telemetry.addData("Hood Position", "%.3f", hoodPosition);
+        telemetry.addData(
+                "Hood Auto-Aim",
+                gamepad1.left_bumper
+                        ? (hasDistance ? "TRACKING DISTANCE" : "WAITING FOR TARGET")
+                        : "OFF"
+        );
+        telemetry.addData("Hood Close Position", CLOSE_HOOD);
+        telemetry.addData("Hood Far Position", FAR_HOOD);
 
         telemetry.addData(
                 "Yaw",
