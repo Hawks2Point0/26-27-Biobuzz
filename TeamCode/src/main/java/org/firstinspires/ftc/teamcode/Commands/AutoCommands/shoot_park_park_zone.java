@@ -21,6 +21,7 @@ import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
+import com.qualcomm.robotcore.util.ElapsedTime;
 import com.turtletracerlib.auto.Alliance;
 import com.turtletracerlib.auto.AutoConfig;
 import com.turtletracerlib.auto.AutoContext;
@@ -46,6 +47,8 @@ public class shoot_park_park_zone extends OpMode {
     private final PoseFactory p = PoseFactory.degrees();
 
     private int pathState = 0;
+
+    private ElapsedTime pathTimer;
 
     private Paths paths;
 
