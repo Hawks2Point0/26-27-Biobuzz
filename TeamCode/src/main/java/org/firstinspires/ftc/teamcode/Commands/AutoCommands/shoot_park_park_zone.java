@@ -280,9 +280,15 @@ public class shoot_park_park_zone extends OpMode {
 
             case 2:
 
-                shooterSystem.startShoot();
+                if (pathTimer.milliseconds() > 15000) {
+                    
+                    shooterSystem.startShoot();
+                }
 
-                setPathState(3);
+                if (!shooterSystem.isShooting()) {
+
+                    setPathState(3);
+                }
 
                 break;
 
@@ -293,7 +299,7 @@ public class shoot_park_park_zone extends OpMode {
 
             case 3:
 
-                if (!shooterSystem.isShooting()) {
+                if (!follower.isBusy()) {
 
                     setPathState(4);
                 }
