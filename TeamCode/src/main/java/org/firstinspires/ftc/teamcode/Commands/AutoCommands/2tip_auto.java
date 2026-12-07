@@ -31,7 +31,7 @@ import com.turtletracerlib.auto.MirrorAxes;
 import com.turtletracerlib.auto.MirrorPolicy;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
-@Autonomous(name = "AutoPath", group = "Autonomous")
+@Autonomous(name = "two tip auto", group = "Autonomous")
 public class AutoPath extends OpMode {
 
   public Follower follower; // Pathing follower instance
