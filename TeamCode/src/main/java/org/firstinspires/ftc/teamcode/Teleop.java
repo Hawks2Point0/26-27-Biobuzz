@@ -1,24 +1,28 @@
 package org.firstinspires.ftc.teamcode;
 
 import com.qualcomm.hardware.lynx.LynxModule;
-import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
-import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.hardware.limelightvision.LLResult;
-import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.sparkfun.SparkFunLEDStick;
 
 import android.graphics.Color;
 
-import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import java.util.Locale;
+
+import com.pedropathing.drivetrain.DrivePowers;
+import com.pedropathing.follower.Follower;
+import com.pedropathing.follower.ManualDrive;
+import com.pedropathing.math.Pose;
+
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
+import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 @TeleOp(name = "Teleop", group = "Robot")
 public class Teleop extends LinearOpMode {
@@ -27,14 +31,22 @@ public class Teleop extends LinearOpMode {
     // HARDWARE
     // =========================
 
-    private DcMotorEx br, fr, fl, bl;
+    // Drivetrain motors and heading are owned by Pedro (see Constants).
     private DcMotorEx intake, transfur, shooter;
 
     private Servo hood;
     private Servo flowerLeft, flowerRight;
 
     private Limelight3A limelight;
-    private IMU imu;
+
+    // =========================
+    // PEDRO PATHING
+    // =========================
+
+    private Follower follower;
+
+    // Auto-aim no longer position-locks the robot. Pedro manual drive keeps
+    // translation under driver control while the Limelight controls rotation.
 
     // =========================
     // ALLIANCE SELECTION
@@ -117,29 +129,47 @@ public class Teleop extends LinearOpMode {
     private double lastSpinUpSeconds = 0;
 
     // =========================
-    // LIMELIGHT AUTO AIM
+    // LIMELIGHT SMART GROUP AUTO AIM
     // =========================
 
-    private boolean IsAutoAming = false;
+    private boolean isAutoAiming = false;
     private boolean aimed = false;
     private boolean limelightHasTarget = false;
+    private boolean newLimelightFrame = false;
 
+    // Read the Limelight's primary targeting output. With the Smart Group
+    // pipeline selected, these are the TX/TY values provided by that pipeline.
     private double limelightTx = 0;
-    private double AutoPower = 0;
-
+    private double limelightTy = 0;
+    private double filteredTx = 0;
     private double txRate = 0;
-    private double lastTx = 0;
+
     private double lastLlTimestamp = -1;
+    private long lastTxUpdateNs = 0;
+    private long aimStableSinceNs = 0;
+    private boolean hasFilteredTx = false;
 
-    private static final long MAX_STALENESS_MS = 50;
+    private int limelightTagCount = 0;
+    private int limelightReportedPipeline = -1;
+    private long limelightAgeMs = -1;
 
-    private static final double AIM_KP = 0.02;
+    private static final long MAX_STALENESS_MS = 100;
+
+    // PD controller. These are starting values; tune on the actual robot.
+    private static final double AIM_KP = 0.025;
     private static final double AIM_KD = 0.001;
-    private static final double AIM_KS = 0.12;
+    private static final double AIM_KS = 0.08;
+    private static final double AIM_MAX_POWER = 0.55;
+    private static final double AIM_DEADBAND_DEG = 0.7;
 
-    private static final double AIM_ENTER_DEG = 2;
-    private static final double AIM_EXIT_DEG = 3.0;
-    private static final double AIM_MAX_POWER = 0.65;
+    // Hysteresis + settle timer prevent a flickering AIMED state.
+    private static final double AIM_ENTER_DEG = 1.0;
+    private static final double AIM_EXIT_DEG = 2.5;
+    private static final double AIM_MAX_RATE_DEG_PER_SEC = 8.0;
+    private static final long AIM_SETTLE_TIME_MS = 180;
+
+    private static final double TX_FILTER_ALPHA = 0.35;
+    private static final double MANUAL_TURN_DEADBAND = 0.15;
 
     // =========================
     // LIMELIGHT DISTANCE
@@ -158,7 +188,6 @@ public class Teleop extends LinearOpMode {
     private static final double AUTO_SPEED_NEAR_DISTANCE_IN = 24.0;
     private static final double AUTO_SPEED_FAR_DISTANCE_IN = 120.0;
 
-    private double limelightTy = 0;
     private double distanceInches = 0;
     private double filteredDistanceInches = 0;
     private boolean hasDistance = false;
@@ -168,6 +197,11 @@ public class Teleop extends LinearOpMode {
     // =========================
 
     private boolean my_4_balls = false;
+
+    // Current must stay above the threshold this long before the intake
+    // locks out. Filters the short spin-up / ball-entry current spikes.
+    private static final long INTAKE_FULL_DEBOUNCE_MS = 80;
+    private long intakeOverCurrentSinceNs = 0;
 
     private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 4.85;
     private static final double VOLTAGE_COMP_GAIN = 1.0;
@@ -208,7 +242,6 @@ public class Teleop extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        hoodPosition = 0.16;
         // BULK CACHING
 
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
@@ -217,27 +250,23 @@ public class Teleop extends LinearOpMode {
             );
         }
 
+        // PEDRO (owns drivetrain motors + Pinpoint heading)
+
+        follower = Constants.create(hardwareMap);
+        follower.setPose(new Pose(0, 0, 0)); // use your real start pose (radians)
+        follower.update();
+
         // HARDWARE MAPPING
 
         shooter = hardwareMap.get(DcMotorEx.class, "shooter");
-
-        br = hardwareMap.get(DcMotorEx.class, "br");
-        fr = hardwareMap.get(DcMotorEx.class, "fr");
-        fl = hardwareMap.get(DcMotorEx.class, "fl");
-        bl = hardwareMap.get(DcMotorEx.class, "bl");
 
         intake = hardwareMap.get(DcMotorEx.class, "intake");
         transfur = hardwareMap.get(DcMotorEx.class, "transfur");
 
         hood = hardwareMap.get(Servo.class, "hood");
 
-        // Reset ONLY the hood servo as soon as INIT hardware mapping begins.
-        hood.setPosition(hoodPosition);
-
         flowerLeft = hardwareMap.get(Servo.class, "flowerLeft");
         flowerRight = hardwareMap.get(Servo.class, "flowerRight");
-
-        imu = hardwareMap.get(IMU.class, "imu");
 
         // LED SETUP
 
@@ -255,23 +284,9 @@ public class Teleop extends LinearOpMode {
 
         limelight = hardwareMap.get(Limelight3A.class, "limelight");
 
-        limelight.setPollRateHz(125);
+        limelight.setPollRateHz(45);
         limelight.pipelineSwitch(BLUE_PIPELINE);
         limelight.start();
-
-        // DRIVETRAIN PIDF
-
-        br.setVelocityPIDFCoefficients(
-                1.0708, 0.1071, 0, 10.7087);
-
-        fr.setVelocityPIDFCoefficients(
-                1.0435, 0.1044, 0, 10.4254);
-
-        fl.setVelocityPIDFCoefficients(
-                1.785, 0.1078, 0, 10.70882);
-
-        bl.setVelocityPIDFCoefficients(
-                0.9999, 0.0999, 0, 9.999);
 
         // FLYWHEEL PIDF
 
@@ -284,19 +299,11 @@ public class Teleop extends LinearOpMode {
 
         // MOTOR DIRECTIONS
 
-        bl.setDirection(DcMotor.Direction.REVERSE);
-        fl.setDirection(DcMotor.Direction.REVERSE);
-
         intake.setDirection(DcMotor.Direction.REVERSE);
 
         flowerRight.setDirection(Servo.Direction.REVERSE);
 
         // MOTOR MODES
-
-        fl.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        fr.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        bl.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        br.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
         shooter.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
@@ -304,11 +311,6 @@ public class Teleop extends LinearOpMode {
         transfur.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
         // ZERO POWER BEHAVIOR
-
-        bl.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        fl.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        fr.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        br.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
         transfur.setZeroPowerBehavior(
                 DcMotor.ZeroPowerBehavior.BRAKE);
@@ -323,15 +325,6 @@ public class Teleop extends LinearOpMode {
 
         voltageSensor = hardwareMap.voltageSensor.iterator().next();
         updateBattery();
-
-        // IMU
-
-        imu.initialize(new IMU.Parameters(
-                new RevHubOrientationOnRobot(
-                        RevHubOrientationOnRobot.LogoFacingDirection.UP,
-                        RevHubOrientationOnRobot.UsbFacingDirection.FORWARD
-                )
-        ));
 
         telemetry.addLine("Robot Initialized");
         telemetry.update();
@@ -354,9 +347,7 @@ public class Teleop extends LinearOpMode {
             return;
         }
 
-        imu.resetYaw();
-
-        // FLOWER START POSITION (hood was already reset during INIT)
+        // FLOWER START POSITION
         setFlower(false);
 
         // =========================
@@ -364,8 +355,10 @@ public class Teleop extends LinearOpMode {
         // =========================
 
         try {
-
+            hood.setPosition(hoodPosition);
             while (opModeIsActive()) {
+
+                follower.update();
 
                 updateBattery();
                 updateLimelight();
@@ -384,11 +377,7 @@ public class Teleop extends LinearOpMode {
 
         } finally {
 
-            fl.setPower(0);
-            fr.setPower(0);
-            bl.setPower(0);
-            br.setPower(0);
-
+            // Drive motors are stopped by the SDK when the OpMode ends.
             shooter.setVelocity(0);
             intake.setVelocity(0);
             transfur.setVelocity(0);
@@ -561,74 +550,88 @@ public class Teleop extends LinearOpMode {
     }
 
     // =========================
-    // LIMELIGHT UPDATE
-    // NO TAG ID FILTER
+    // LIMELIGHT SMART GROUP UPDATE
     // =========================
 
     private void updateLimelight() {
 
+        newLimelightFrame = false;
+
         LLResult result = limelight.getLatestResult();
 
-        boolean good = false;
-
-        double tx = 0;
-        double ty = 0;
-
-        if (result != null &&
-                result.isValid() &&
-                result.getStaleness() < MAX_STALENESS_MS) {
-
-            if (!result.getFiducialResults().isEmpty()) {
-
-                LLResultTypes.FiducialResult target =
-                        result.getFiducialResults().get(0);
-
-                tx = target.getTargetXDegrees();
-                ty = target.getTargetYDegrees();
-
-                good = true;
-            }
+        if (result == null || !result.isValid()) {
+            clearLimelightTarget();
+            return;
         }
 
-        if (good) {
+        limelightAgeMs = result.getStaleness();
+        limelightReportedPipeline = result.getPipelineIndex();
 
-            double ts = result.getTimestamp();
+        // Ignore old frames and frames from the previous alliance pipeline.
+        if (limelightAgeMs >= MAX_STALENESS_MS
+                || limelightReportedPipeline != selectedPipeline) {
+            clearLimelightTarget();
+            return;
+        }
 
-            if (ts != lastLlTimestamp) {
+        // Diagnostic only: this count does NOT choose the aiming target.
+        limelightTagCount = result.getFiducialResults().size();
 
-                if (lastLlTimestamp > 0 && ts > lastLlTimestamp) {
+        double timestamp = result.getTimestamp();
 
-                    txRate = (tx - lastTx) /
-                            ((ts - lastLlTimestamp) / 1000.0);
+        if (timestamp != lastLlTimestamp) {
 
+            lastLlTimestamp = timestamp;
+            newLimelightFrame = true;
+
+            // Use the Smart Group pipeline's primary target offsets directly.
+            limelightTx = result.getTx();
+            limelightTy = result.getTy();
+
+            long now = System.nanoTime();
+
+            if (!hasFilteredTx) {
+                filteredTx = limelightTx;
+                txRate = 0;
+                hasFilteredTx = true;
+            } else {
+                double dt = (now - lastTxUpdateNs) / 1_000_000_000.0;
+
+                if (dt > 0.001 && dt < 0.2) {
+                    double previousFilteredTx = filteredTx;
+
+                    filteredTx = TX_FILTER_ALPHA * limelightTx
+                            + (1.0 - TX_FILTER_ALPHA) * filteredTx;
+
+                    txRate = (filteredTx - previousFilteredTx) / dt;
                 } else {
-
+                    filteredTx = limelightTx;
                     txRate = 0;
                 }
-
-                lastTx = tx;
-                lastLlTimestamp = ts;
-
-                updateDistance(ty);
             }
 
-            limelightTx = tx;
-            limelightTy = ty;
-            limelightHasTarget = true;
-
-        } else {
-
-            limelightTx = 0;
-            limelightTy = 0;
-            limelightHasTarget = false;
-
-            txRate = 0;
-            lastLlTimestamp = -1;
-
-            hasDistance = false;
-            distanceInches = 0;
-            filteredDistanceInches = 0;
+            lastTxUpdateNs = now;
+            updateDistance(limelightTy);
         }
+
+        limelightHasTarget = true;
+    }
+
+    private void clearLimelightTarget() {
+        limelightHasTarget = false;
+        limelightTx = 0;
+        limelightTy = 0;
+        filteredTx = 0;
+        txRate = 0;
+        lastLlTimestamp = -1;
+        lastTxUpdateNs = 0;
+        hasFilteredTx = false;
+        limelightTagCount = 0;
+        limelightAgeMs = -1;
+        aimStableSinceNs = 0;
+        hasDistance = false;
+        distanceInches = 0;
+        filteredDistanceInches = 0;
     }
 
     // =========================
@@ -668,68 +671,67 @@ public class Teleop extends LinearOpMode {
     }
 
     // =========================
-    // AUTO AIM
+    // AUTO AIM PD CONTROLLER
     // =========================
 
-    private void auto_aim() {
+    private void updateAimState() {
 
-        if (gamepad1.left_bumper) {
+        isAutoAiming = gamepad1.left_bumper;
 
-            if (!IsAutoAming) {
-                aimed = false;
-            }
-
-            IsAutoAming = true;
-
-            if (limelightHasTarget) {
-
-                double tx = limelightTx;
-
-                if (Math.abs(tx) < AIM_ENTER_DEG) {
-
-                    aimed = true;
-
-                } else if (Math.abs(tx) > AIM_EXIT_DEG) {
-
-                    aimed = false;
-                }
-
-                if (aimed) {
-
-                    AutoPower = 0;
-
-                } else {
-
-                    double out =
-                            AIM_KP * tx
-                                    + AIM_KD * txRate
-                                    + AIM_KS * Math.signum(tx);
-
-                    AutoPower = Math.max(
-                            -AIM_MAX_POWER,
-                            Math.min(AIM_MAX_POWER, out)
-                    );
-                }
-
-                telemetry.addData(
-                        "Auto Aim",
-                        aimed ? "AIMED" : "Turning"
-                );
-
-            } else {
-
-                aimed = false;
-                AutoPower = 0;
-
-                telemetry.addData("Auto Aim", "No Target");
-            }
-
-        } else {
-
-            IsAutoAming = false;
+        if (!isAutoAiming || !limelightHasTarget) {
             aimed = false;
-            AutoPower = 0;
+            aimStableSinceNs = 0;
+            return;
         }
+
+        double absTx = Math.abs(filteredTx);
+        boolean centered = absTx <= AIM_ENTER_DEG
+                && Math.abs(txRate) <= AIM_MAX_RATE_DEG_PER_SEC;
+
+        if (absTx > AIM_EXIT_DEG
+                || Math.abs(txRate) > AIM_MAX_RATE_DEG_PER_SEC) {
+            aimed = false;
+            aimStableSinceNs = 0;
+            return;
+        }
+
+        if (centered) {
+            if (aimStableSinceNs == 0) {
+                aimStableSinceNs = System.nanoTime();
+            }
+
+            long stableMs = (System.nanoTime() - aimStableSinceNs)
+                    / 1_000_000L;
+            aimed = stableMs >= AIM_SETTLE_TIME_MS;
+
+        } else if (!aimed) {
+            // Inside the hysteresis band but not yet centered and settled.
+            aimStableSinceNs = 0;
+        }
+    }
+
+    private double calculateAimPower() {
+
+        if (!limelightHasTarget) {
+            return 0;
+        }
+
+        double error = filteredTx;
+
+        if (Math.abs(error) <= AIM_DEADBAND_DEG) {
+            return 0;
+        }
+
+        // Positive TX means the target is right of the crosshair.
+        // The negative sign commands the opposite robot rotation to center it.
+        double proportional = AIM_KP * error;
+        double derivative = AIM_KD * txRate;
+        double staticPower = Math.signum(error) * AIM_KS;
+
+        double output = -(proportional + derivative + staticPower);
+
+        return Math.max(-AIM_MAX_POWER,
+                Math.min(AIM_MAX_POWER, output));
     }
 
     // =========================
@@ -768,18 +770,31 @@ public class Teleop extends LinearOpMode {
         }
 
         if (gamepad1.share) {
-            intake.setVelocity(-2450);
+            intake.setVelocity(-2000);
             return;
         }
 
         if (gamepad1.right_bumper) {
 
             my_4_balls = false;
+            intakeOverCurrentSinceNs = 0;
 
-        } else if (intake.getCurrent(CurrentUnit.AMPS) >
-                intakeStopAmps) {
+        } else if (intake.getCurrent(CurrentUnit.AMPS) > intakeStopAmps) {
 
-            my_4_balls = true;
+            long now = System.nanoTime();
+
+            if (intakeOverCurrentSinceNs == 0) {
+                intakeOverCurrentSinceNs = now;
+            }
+
+            if (now - intakeOverCurrentSinceNs
+                    > INTAKE_FULL_DEBOUNCE_MS * 1_000_000L) {
+                my_4_balls = true;
+            }
+
+        } else {
+
+            intakeOverCurrentSinceNs = 0;
         }
 
         if (my_4_balls) {
@@ -788,7 +803,7 @@ public class Teleop extends LinearOpMode {
 
         } else {
 
-            intake.setVelocity(2400);
+            intake.setVelocity(2350);
         }
     }
 
@@ -985,32 +1000,47 @@ public class Teleop extends LinearOpMode {
     }
 
     // =========================
-    // DRIVETRAIN
+    // DRIVETRAIN (PEDRO) - DRIVE WHILE AIMING
     // =========================
 
     private void drivetrain() {
 
+        // Reset field-centric heading, keeping the current position.
         if (gamepad1.ps) {
-            imu.resetYaw();
+            Pose p = follower.pose();
+            follower.setPose(new Pose(p.x(), p.y(), 0));
         }
 
+        updateAimState();
+
+        // Driver always controls translation, including while auto-aiming.
         double forward = -gamepad1.left_stick_y;
-        double right = gamepad1.left_stick_x;
-        double rotate = gamepad1.right_stick_x;
+        double lateral = gamepad1.left_stick_x;
 
-        auto_aim();
+        double turn;
 
-        if (IsAutoAming && limelightHasTarget) {
-            rotate = AutoPower;
+        if (isAutoAiming) {
+            // Right stick can override automatic rotation while left bumper
+            // remains held. Otherwise the Smart Group TX drives the PD loop.
+            if (Math.abs(gamepad1.right_stick_x) > MANUAL_TURN_DEADBAND) {
+                turn = gamepad1.right_stick_x;
+                aimed = false;
+                aimStableSinceNs = 0;
+            } else {
+                turn = calculateAimPower();
+            }
+        } else {
+            turn = gamepad1.right_stick_x;
         }
 
         if (gamepad1.options) {
-
-            drive(forward, right, rotate);
-
+            // Robot-centric
+            follower.manual(forward, lateral, turn);
         } else {
-
-            drive_relative(forward, right, rotate);
+            // Field-centric
+            DrivePowers powers = ManualDrive.fieldCentric(
+                    forward, lateral, turn, follower.pose().heading());
+            follower.manual(powers);
         }
     }
 
@@ -1060,7 +1090,7 @@ public class Teleop extends LinearOpMode {
         telemetry.addData(
                 "Spin-Up Timer",
                 spinUpTiming
-                        ? String.format(
+                        ? String.format(Locale.US,
                         "%.2f s (spinning up...)",
                         spinUpSeconds
                 )
@@ -1082,14 +1112,19 @@ public class Teleop extends LinearOpMode {
 
         telemetry.addLine("=== LIMELIGHT ===");
 
-        telemetry.addData("Auto Aiming", IsAutoAming);
+        telemetry.addData("Auto Aiming", isAutoAiming);
         telemetry.addData("Aimed", aimed);
-        telemetry.addData("Limelight Target", limelightHasTarget);
+        telemetry.addData("Smart Group Target", limelightHasTarget);
+        telemetry.addData("Pipeline Expected/Reported",
+                "%d / %d", selectedPipeline, limelightReportedPipeline);
+        telemetry.addData("Frame Age (ms)", limelightAgeMs);
+        telemetry.addData("Visible Fiducials (diagnostic)", limelightTagCount);
 
-        telemetry.addData("TX", "%.2f", limelightTx);
-        telemetry.addData("TX Rate (deg/s)", "%.1f", txRate);
-        telemetry.addData("TY", "%.2f", limelightTy);
-        telemetry.addData("Auto Power", "%.3f", AutoPower);
+        telemetry.addData("Group TX raw", "%.2f", limelightTx);
+        telemetry.addData("Group TX filtered", "%.2f", filteredTx);
+        telemetry.addData("Group TY", "%.2f", limelightTy);
+        telemetry.addData("TX rate (deg/s)", "%.2f", txRate);
+        telemetry.addData("Aim turn power", "%.3f", calculateAimPower());
 
         telemetry.addLine("--- DISTANCE ---");
 
@@ -1126,10 +1161,13 @@ public class Teleop extends LinearOpMode {
 
         telemetry.addLine("================");
 
-        telemetry.addData("FR Velocity", fr.getVelocity());
-        telemetry.addData("FL Velocity", fl.getVelocity());
-        telemetry.addData("BR Velocity", br.getVelocity());
-        telemetry.addData("BL Velocity", bl.getVelocity());
+        telemetry.addLine("=== PEDRO ===");
+
+        Pose pose = follower.pose();
+        telemetry.addData("Pose X (in)", "%.2f", pose.x());
+        telemetry.addData("Pose Y (in)", "%.2f", pose.y());
+        telemetry.addData("Heading (deg)", "%.1f", Math.toDegrees(pose.heading()));
+        telemetry.addData("Follower Mode", follower.mode());
 
         telemetry.addData("Intake Velocity", intake.getVelocity());
 
@@ -1154,7 +1192,7 @@ public class Teleop extends LinearOpMode {
 
         telemetry.addData("Hood Position", "%.3f", hoodPosition);
         telemetry.addData(
-                "Hood Auto-Aim",
+                "Hood Distance Assist",
                 gamepad1.left_bumper
                         ? (hasDistance ? "TRACKING DISTANCE" : "WAITING FOR TARGET")
                         : "OFF"
@@ -1162,83 +1200,6 @@ public class Teleop extends LinearOpMode {
         telemetry.addData("Hood Close Position", CLOSE_HOOD);
         telemetry.addData("Hood Far Position", FAR_HOOD);
 
-        telemetry.addData(
-                "Yaw",
-                imu.getRobotYawPitchRollAngles()
-                        .getYaw(AngleUnit.DEGREES)
-        );
-
         telemetry.update();
     }
-
-    // =========================
-    // FIELD CENTRIC
-    // =========================
-
-    private void drive_relative(
-            double forward_relative,
-            double right_relative,
-            double rotate_relative) {
-
-        double theta = Math.atan2(
-                forward_relative,
-                right_relative
-        ) / Math.PI * 180;
-
-        double r = Math.sqrt(
-                forward_relative * forward_relative
-                        + right_relative * right_relative
-        );
-
-        theta = AngleUnit.DEGREES.normalize(
-                theta - imu.getRobotYawPitchRollAngles()
-                        .getYaw(AngleUnit.DEGREES)
-        );
-
-        drive(
-                r * Math.sin(theta / 180 * Math.PI),
-                r * Math.cos(theta / 180 * Math.PI),
-                rotate_relative
-        );
-    }
-
-    // =========================
-    // MECANUM DRIVE
-    // =========================
-
-    private void drive(
-            double forward,
-            double right,
-            double rotate) {
-
-        double frontLeftPower;
-        double frontRightPower;
-        double backRightPower;
-        double backLeftPower;
-
-        frontLeftPower = forward + right + rotate;
-        frontRightPower = forward - right - rotate;
-        backRightPower = forward + right - rotate;
-        backLeftPower = forward - right + rotate;
-
-        double maxPower = Math.max(
-                1.0,
-                Math.max(
-                        Math.max(
-                                Math.abs(frontLeftPower),
-                                Math.abs(frontRightPower)
-                        ),
-                        Math.max(
-                                Math.abs(backLeftPower),
-                                Math.abs(backRightPower)
-                        )
-                )
-        );
-
-        fl.setPower(frontLeftPower / maxPower);
-        fr.setPower(frontRightPower / maxPower);
-        bl.setPower(backLeftPower / maxPower);
-        br.setPower(backRightPower / maxPower);
-    }
 }
-
