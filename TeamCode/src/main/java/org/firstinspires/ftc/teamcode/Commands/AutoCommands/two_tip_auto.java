@@ -29,10 +29,10 @@ import com.turtletracerlib.auto.MirrorPolicy;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 import org.firstinspires.ftc.teamcode.Subsystems.IntakeSubsystem;
 import org.firstinspires.ftc.teamcode.Subsystems.ShooterSystem;
-import org.firstinspires.ftc.teamcode.subsystems.FlowerSubsystem;
+import org.firstinspires.ftc.teamcode.Subsystems.FlowerSubsystem;
 
 @Autonomous(name = "two tip auto", group = "Autonomous")
-public class AutoPath extends OpMode {
+public class two_tip_auto extends OpMode {
 
   private static final long FLOWER_INTAKE_TIME_MS = 1000;
 
