@@ -9,11 +9,13 @@ import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.sparkfun.SparkFunLEDStick;
 
 import android.graphics.Color;
 
+import java.util.Arrays;
 import java.util.Locale;
 
 import com.pedropathing.drivetrain.DrivePowers;
@@ -32,11 +34,7 @@ public class Teleop extends LinearOpMode {
     // =========================
 
     // Drivetrain motors and heading are owned by Pedro (see Constants).
-    private DcMotorEx intake, transfur;
-
-    // Two flywheel motors driving the same shooter wheel.
-    // Config names: "shooter" (motor 1) and "shooter2" (motor 2).
-    private DcMotorEx shooter1, shooter2;
+    private DcMotorEx intake, transfur, shooter;
 
     private Servo hood;
     private Servo flowerLeft, flowerRight;
@@ -49,9 +47,18 @@ public class Teleop extends LinearOpMode {
 
     private Follower follower;
 
+    // START POSE, Pedro coordinates (inches, heading in degrees, CCW+).
+    // Enter the RED start only. BLUE is mirrored across the middle of the
+    // field automatically: x = 144 - x, same y, heading = 180 - heading.
+    private static final double FIELD_SIZE_IN = 144.0;
+    private static final double RED_START_X_IN = 8.25;
+    private static final double RED_START_Y_IN = 135.75;
+    private static final double RED_START_HEADING_DEG = 0.0;
+
     // Auto-aim no longer position-locks the robot. Pedro manual drive keeps
-    // translation under driver control while auto-aim controls rotation:
-    // the Limelight when the AprilTag is in view, odometry when it is not.
+    // translation under driver control while auto-aim controls rotation.
+    // Pedro's odometry is the DEFAULT for aiming and shot distance; the
+    // Limelight corrects where the goal is whenever it sees the tags.
 
     // =========================
     // ALLIANCE SELECTION
@@ -107,10 +114,12 @@ public class Teleop extends LinearOpMode {
     private static final double MAX_FLYSPEED = 2600;
     private static final double SPEED_STEP = 25;
 
-    // Automatic distance-based flywheel control starts enabled.
-    // Press LEFT STICK to toggle AUTO/MANUAL mode.
-    private boolean autoFlywheel = true;
-    private boolean previousAutoFlywheelButton = false;
+    // FUNCTION KEY: click the LEFT STICK to switch AUTO / MANUAL.
+    //   AUTO:   flywheel and hood both follow the shot distance.
+    //   MANUAL: DPAD UP/DOWN = flywheel, DPAD LEFT/RIGHT = hood.
+    // It works the same whether or not auto-aim (LEFT BUMPER) is held.
+    private boolean autoShot = true;
+    private boolean previousModeButton = false;
 
     private boolean previousUp = false;
     private boolean previousDown = false;
@@ -125,20 +134,6 @@ public class Teleop extends LinearOpMode {
     private static final double SHOOTER_F = 11.9588;
 
     // =========================
-    // DOUBLE SHOOTER MOTORS
-    // =========================
-
-    // Motors on opposite sides of the flywheel usually spin opposite ways,
-    // so one of them is reversed. CHECK THIS AT LOW SPEED FIRST: if the two
-    // motors fight each other the wheel won't spin and the motors get hot.
-    private static final boolean SHOOTER1_REVERSED = false;
-    private static final boolean SHOOTER2_REVERSED = true;
-
-    // Set false if only motor 1 has an encoder cable plugged in. Then the
-    // speed reading comes from motor 1 only and motor 2 copies its power.
-    private static final boolean SHOOTER2_HAS_ENCODER = true;
-
-    // =========================
     // SPIN-UP TIMER
     // =========================
 
@@ -148,7 +143,7 @@ public class Teleop extends LinearOpMode {
     private double lastSpinUpSeconds = 0;
 
     // =========================
-    // LIMELIGHT SMART GROUP AUTO AIM
+    // LIMELIGHT BIOBUZZ HIVE AUTO AIM
     // =========================
 
     private boolean isAutoAiming = false;
@@ -156,10 +151,15 @@ public class Teleop extends LinearOpMode {
     private boolean limelightHasTarget = false;
     private boolean newLimelightFrame = false;
 
-    // Read the Limelight's primary targeting output. With the Smart Group
-    // pipeline selected, these are the TX/TY values provided by that pipeline.
+    // Finds the UP cell of our HIVE from the individual AprilTags. Both
+    // pipelines must be AprilTag (36h11) pipelines that allow our tag IDs:
+    //   RED pipeline: 30-37     BLUE pipeline: 38-45
+    private final HiveTracker hive =
+            new HiveTracker(CAMERA_HEIGHT_IN, CAMERA_MOUNT_ANGLE_DEG);
+
+    // Angle from the SHOOTER's direction to the middle of the UP cell's tag
+    // row, degrees, positive = RIGHT. Already corrected for the camera tilt.
     private double limelightTx = 0;
-    private double limelightTy = 0;
     private double filteredTx = 0;
     private double txRate = 0;
 
@@ -190,23 +190,42 @@ public class Teleop extends LinearOpMode {
     private static final double TX_FILTER_ALPHA = 0.35;
     private static final double MANUAL_TURN_DEADBAND = 0.15;
 
-    // Which way a positive aim command turns the robot. +1.0 keeps the
-    // original Limelight behavior. If auto-aim turns AWAY from the goal,
-    // change this to -1.0; it flips Limelight and odometry aim together.
+    // The aim controller outputs counter-clockwise (turn LEFT) as positive,
+    // the same as Pedro. If auto-aim turns AWAY from the goal, change this to
+    // -1.0; it flips Limelight and odometry aim together.
     private static final double AIM_TURN_SIGN = 1.0;
 
+    // AIM OFFSET in degrees: + aims farther LEFT, - aims farther RIGHT
+    // (looking from the robot toward the goal).
+    // To find it: hold LEFT BUMPER and press DPAD LEFT / RIGHT until shots go
+    // in (AUTO mode only), read "AIM OFFSET" on telemetry, and type that number in here.
+    private static final double RED_AIM_OFFSET_DEG = 11.0;
+    private static final double BLUE_AIM_OFFSET_DEG = 11.0;
+    private static final double AIM_OFFSET_STEP_DEG = 1.0;
+
+    private double aimOffsetDeg = 0;
+    private boolean previousOffsetLeft = false;
+    private boolean previousOffsetRight = false;
+
     // =========================
-    // ODOMETRY AUTO AIM (used when the AprilTag is NOT in view)
+    // ODOMETRY AUTO AIM (DEFAULT)
     // =========================
 
-    // Every time the Limelight sees the goal tag, the goal's position is
-    // computed in Pedro coordinates (robot pose + Limelight TX + distance)
-    // and remembered. When the tag leaves the camera's view, the robot keeps
-    // turning toward that remembered point using Pinpoint odometry. As soon
-    // as the tag is back in view, the Limelight takes over again.
-    //
-    // Because the goal is learned in the odometry frame, this works even if
-    // the start pose is not the real field position.
+    // The goal starts at the UP cell's real field position, so aiming works
+    // before any tag is seen. Every time the Limelight sees the UP cell, the
+    // goal is corrected, which also cancels odometry drift. If it sees that
+    // the HIVE tipped, the goal moves to the other cell.
+
+    // Tag row of each cell when it is UP, from the official field CAD.
+    // Pedro coordinates: red wall at X = 0, audience wall at Y = 0.
+    private static final double RED_HIVE_X_IN = 59.25;
+    private static final double BLUE_HIVE_X_IN = 84.75;
+    private static final double AUDIENCE_CELL_Y_IN = 59.1;
+    private static final double SCORING_CELL_Y_IN = 84.9;
+
+    // Cell that is UP at the start of a match (Event Field Setup Guide).
+    private static final int RED_START_UP_CLUSTER = 34;    // audience side
+    private static final int BLUE_START_UP_CLUSTER = 42;   // scoring side
 
     private enum AimSource { NONE, LIMELIGHT, ODOMETRY }
 
@@ -218,43 +237,31 @@ public class Teleop extends LinearOpMode {
     private double aimErrorRateDegPerSec = 0;
 
     // Odometry aim PD controller. Starting values; tune on the robot.
-    private static final double ODO_AIM_KP = 0.02;
+    private static final double ODO_AIM_KP = 0.025;
     private static final double ODO_AIM_KD = 0.001;
     private static final double ODO_AIM_KS = 0.08;
-    private static final double ODO_AIM_DEADBAND_DEG = 1.0;
+    private static final double ODO_AIM_DEADBAND_DEG = 0.7;
 
     // Don't aim by odometry when this close to the goal point (the angle
     // to it becomes unstable).
-    private static final double ODO_AIM_MIN_DISTANCE_IN = 6.0;
+    private static final double ODO_AIM_MIN_DISTANCE_IN = 15.0;
 
     // Learning the goal position from the Limelight.
     // The Limelight image is a few tens of ms old; while the robot spins
     // fast that delay would put the goal in the wrong place, so skip it.
     private static final double GOAL_FILTER_ALPHA = 0.25;
-    private static final double GOAL_UPDATE_MAX_TURN_DEG_PER_SEC = 90.0;
+    private static final double GOAL_UPDATE_MAX_TURN_DEG_PER_SEC = 45.0;
     private static final double GOAL_UPDATE_MIN_DISTANCE_IN = 6.0;
     private static final double GOAL_UPDATE_MAX_DISTANCE_IN = 180.0;
-
-    // Start pose in Pedro coordinates (inches, heading in degrees, CCW+).
-    private static final double START_X_IN = 0;
-    private static final double START_Y_IN = 0;
-    private static final double START_HEADING_DEG = 0;
-
-    // Optional: aim by odometry before the tag has been seen at all.
-    // Only turn this on if the start pose above (or a pose carried over from
-    // auto) is the robot's REAL field position. Measure the goal positions
-    // for your field coordinates; these values are placeholders.
-    private static final boolean SEED_GOAL_FROM_FIELD_MAP = false;
-    private static final double BLUE_GOAL_X_IN = 16.4;
-    private static final double BLUE_GOAL_Y_IN = 130.4;
-    private static final double RED_GOAL_X_IN  = 127.6;
-    private static final double RED_GOAL_Y_IN  = 130.4;
 
     private boolean hasGoalEstimate = false;
     private boolean goalFromLimelight = false;
     private double goalX = 0;
     private double goalY = 0;
     private int goalSamples = 0;
+
+    // Which cell the goal is (30, 34, 38 or 42).
+    private int goalCluster = -1;
 
     private double headingRateDegPerSec = 0;
     private double lastHeadingRad = 0;
@@ -264,26 +271,79 @@ public class Teleop extends LinearOpMode {
     // LIMELIGHT DISTANCE
     // =========================
 
+    // MEASURE THESE ON THE ROBOT. UP/DOWN detection and distance need them.
+    // Height is lens to tiles. Angle is tilt up from level (0 = level).
     private static final double CAMERA_HEIGHT_IN = 10.0;
-    private static final double TARGET_HEIGHT_IN = 29.5;
     private static final double CAMERA_MOUNT_ANGLE_DEG = 45.0;
 
-    // Camera position relative to the robot's center (inches).
-    // Forward is toward the shooter; left is positive.
+    // Which way the shooter and camera point, in degrees from the robot's
+    // FRONT (the direction that increases Pose X when the heading is 0):
+    //   0 = front, 180 = back
+    private static final double SHOOTER_DIRECTION_DEG = 180.0;
+    private static final double CAMERA_DIRECTION_DEG = 180.0;
+
+    // Camera position relative to the robot's center (inches), measured
+    // toward the robot's FRONT and LEFT. A camera at the back has a
+    // NEGATIVE forward offset.
     private static final double CAMERA_FORWARD_OFFSET_IN = 0.0;
     private static final double CAMERA_LEFT_OFFSET_IN = 0.0;
     private static final double DISTANCE_FILTER_ALPHA = 0.3;
-
-    // Distance-to-speed calibration points. Tune these on the actual robot.
-    // At/below the near distance, use CLOSE_FLYSPEED.
-    // At/above the far distance, use FAR_FLYSPEED.
-    private static final double AUTO_SPEED_NEAR_DISTANCE_IN = 24.0;
-    private static final double AUTO_SPEED_FAR_DISTANCE_IN = 120.0;
 
     private double cameraDistanceInches = 0;
     private double distanceInches = 0;
     private double filteredDistanceInches = 0;
     private boolean hasDistance = false;
+
+    // =========================
+    // SHOT DISTANCE (LIMELIGHT OR ODOMETRY)
+    // =========================
+
+    // Distance from the robot's center to the goal, used to calculate the
+    // flywheel speed and hood position.
+    //   ODOMETRY:  the default, from the robot's position to the goal.
+    //   LIMELIGHT: backup, straight from the camera.
+    //   NONE:      no goal at all; flywheel holds its speed.
+    private enum DistanceSource { NONE, LIMELIGHT, ODOMETRY }
+
+    private DistanceSource distanceSource = DistanceSource.NONE;
+    private boolean hasShotDistance = false;
+    private double shotDistanceInches = 0;
+
+    // Values calculated from the shot distance (see SHOT_TABLE).
+    private double calculatedFlyspeed = CLOSE_FLYSPEED;
+    private double calculatedHood = CLOSE_HOOD;
+
+    // =========================
+    // DISTANCE -> FLYWHEEL SPEED / HOOD TABLE
+    // =========================
+
+    // One row per measured shooting spot:
+    //   { distance to goal (inches), flywheel speed (ticks/s), hood position }
+    // Keep the rows in order from closest to farthest. Between two rows the
+    // speed and hood are worked out in a straight line. Closer than the first
+    // row uses the first row; farther than the last row uses the last row.
+    //
+    // RETUNE FOR BIOBUZZ: these are the old rows. Distance is now measured to
+    // the tag row under the UP cell, so the old distances no longer match.
+    //
+    // HOW TO TUNE:
+    //   1. Drive to a spot and read "Shot Distance" on telemetry.
+    //   2. Click LEFT STICK for MANUAL, then press DPAD UP/DOWN (flywheel)
+    //      and DPAD LEFT/RIGHT (hood) until the shots go in.
+    //   3. Write the distance, "Target Speed" and "Hood Position" as a row.
+    //   4. Repeat at 4-6 distances. Click LEFT STICK to go back to AUTO.
+    // You can add or remove rows; you need at least one.
+    private static final double[][] SHOT_TABLE = {
+            //  distance   flyspeed   hood
+            {     24.0,     1450,     0.200 },
+            {     48.0,     1460,     0.225 },
+            {     72.0,     1470,     0.250 },
+            {     96.0,     1480,     0.275 },
+            {    120.0,     1490,     0.300 },
+    };
+
+    private static final int SHOT_TABLE_FLYSPEED = 1;
+    private static final int SHOT_TABLE_HOOD = 2;
 
     // =========================
     // INTAKE PROTECTION
@@ -296,7 +356,7 @@ public class Teleop extends LinearOpMode {
     private static final long INTAKE_FULL_DEBOUNCE_MS = 80;
     private long intakeOverCurrentSinceNs = 0;
 
-    private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 4.5;
+    private static final double INTAKE_STOP_AMPS_AT_NOMINAL = 4.85;
     private static final double VOLTAGE_COMP_GAIN = 1.0;
     private static final double NOMINAL_VOLTAGE = 11.75;
     private static final double MIN_VOLTAGE_CLAMP = 9.0;
@@ -335,7 +395,6 @@ public class Teleop extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        telemetry.setMsTransmissionInterval(0);
         // BULK CACHING
 
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
@@ -347,17 +406,12 @@ public class Teleop extends LinearOpMode {
         // PEDRO (owns drivetrain motors + Pinpoint heading)
 
         follower = Constants.create(hardwareMap);
-        follower.setPose(new Pose(
-                START_X_IN,
-                START_Y_IN,
-                Math.toRadians(START_HEADING_DEG)
-        ));
+        setStartPose();
         follower.update();
 
         // HARDWARE MAPPING
 
-        shooter1 = hardwareMap.get(DcMotorEx.class, "shooter");
-        shooter2 = hardwareMap.get(DcMotorEx.class, "shooter2");
+        shooter = hardwareMap.get(DcMotorEx.class, "shooter");
 
         intake = hardwareMap.get(DcMotorEx.class, "intake");
         transfur = hardwareMap.get(DcMotorEx.class, "transfur");
@@ -383,34 +437,20 @@ public class Teleop extends LinearOpMode {
 
         limelight = hardwareMap.get(Limelight3A.class, "limelight");
 
-        limelight.setPollRateHz(49);
+        limelight.setPollRateHz(45);
         limelight.pipelineSwitch(BLUE_PIPELINE);
         limelight.start();
 
         // FLYWHEEL PIDF
 
-        shooter1.setVelocityPIDFCoefficients(
+        shooter.setVelocityPIDFCoefficients(
                 SHOOTER_P,
                 SHOOTER_I,
                 SHOOTER_D,
                 SHOOTER_F
         );
 
-        if (SHOOTER2_HAS_ENCODER) {
-            shooter2.setVelocityPIDFCoefficients(
-                    SHOOTER_P,
-                    SHOOTER_I,
-                    SHOOTER_D,
-                    SHOOTER_F
-            );
-        }
-
         // MOTOR DIRECTIONS
-
-        shooter1.setDirection(SHOOTER1_REVERSED
-                ? DcMotor.Direction.REVERSE : DcMotor.Direction.FORWARD);
-        shooter2.setDirection(SHOOTER2_REVERSED
-                ? DcMotor.Direction.REVERSE : DcMotor.Direction.FORWARD);
 
         intake.setDirection(DcMotor.Direction.REVERSE);
 
@@ -418,10 +458,7 @@ public class Teleop extends LinearOpMode {
 
         // MOTOR MODES
 
-        shooter1.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        shooter2.setMode(SHOOTER2_HAS_ENCODER
-                ? DcMotor.RunMode.RUN_USING_ENCODER
-                : DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        shooter.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
         intake.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         transfur.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
@@ -434,10 +471,7 @@ public class Teleop extends LinearOpMode {
         intake.setZeroPowerBehavior(
                 DcMotor.ZeroPowerBehavior.FLOAT);
 
-        shooter1.setZeroPowerBehavior(
-                DcMotor.ZeroPowerBehavior.FLOAT);
-
-        shooter2.setZeroPowerBehavior(
+        shooter.setZeroPowerBehavior(
                 DcMotor.ZeroPowerBehavior.FLOAT);
 
         // BATTERY
@@ -466,8 +500,10 @@ public class Teleop extends LinearOpMode {
             return;
         }
 
-        // ODOMETRY GOAL (optional, needs a real start pose)
-        seedGoalFromFieldMap();
+        // Set it again in case the robot was moved or bumped during init.
+        setStartPose();
+        startGoal();
+        aimOffsetDeg = redAlliance ? RED_AIM_OFFSET_DEG : BLUE_AIM_OFFSET_DEG;
 
         // FLOWER START POSITION
         setFlower(false);
@@ -481,16 +517,21 @@ public class Teleop extends LinearOpMode {
             while (opModeIsActive()) {
 
                 follower.update();
-                updateOdometry();
 
                 updateBattery();
+                updateOdometry();
                 updateLimelight();
 
+                // Distance to the goal (odometry by default) ->
+                // calculated flywheel speed and hood.
+                updateShotDistance();
+
+                shotModeControl();
                 hoodControl();
                 flowerControl();
 
                 intake2();
-                shooterControl();
+                shooter2();
 
                 updateLeds();
                 drivetrain();
@@ -501,8 +542,7 @@ public class Teleop extends LinearOpMode {
         } finally {
 
             // Drive motors are stopped by the SDK when the OpMode ends.
-            shooter1.setVelocity(0);
-            shooter2.setPower(0);
+            shooter.setVelocity(0);
             intake.setVelocity(0);
             transfur.setVelocity(0);
 
@@ -526,6 +566,7 @@ public class Teleop extends LinearOpMode {
             selectedPipeline = RED_PIPELINE;
 
             limelight.pipelineSwitch(RED_PIPELINE);
+            setStartPose();
         }
 
         if (right && !previousAllianceRight) {
@@ -534,6 +575,7 @@ public class Teleop extends LinearOpMode {
             selectedPipeline = BLUE_PIPELINE;
 
             limelight.pipelineSwitch(BLUE_PIPELINE);
+            setStartPose();
         }
 
         previousAllianceLeft = left;
@@ -553,13 +595,58 @@ public class Teleop extends LinearOpMode {
                 selectedPipeline
         );
 
+        Pose start = startPose();
+        telemetry.addData("Start Pose", "X %.2f  Y %.2f  Heading %.0f",
+                start.x(), start.y(), Math.toDegrees(start.heading()));
+
         telemetry.addLine("Press PLAY when ready");
         telemetry.update();
     }
 
     // =========================
+    // START POSE
+    // =========================
+
+    private Pose startPose() {
+
+        double heading = Math.toRadians(RED_START_HEADING_DEG);
+
+        if (redAlliance) {
+            return new Pose(RED_START_X_IN, RED_START_Y_IN, heading);
+        }
+
+        return new Pose(
+                FIELD_SIZE_IN - RED_START_X_IN,
+                RED_START_Y_IN,
+                Math.PI - heading
+        );
+    }
+
+    private void setStartPose() {
+        follower.setPose(startPose());
+    }
+
+    // Field heading that points straight away from our driver: red drivers
+    // look toward +X, blue drivers look toward -X.
+    private double driverForwardHeading() {
+        return redAlliance ? 0 : Math.PI;
+    }
+
+    // =========================
     // HOOD CONTROL
     // =========================
+
+    // FUNCTION KEY: LEFT STICK click switches flywheel + hood AUTO / MANUAL.
+    private void shotModeControl() {
+
+        boolean modeButton = gamepad1.left_stick_button;
+
+        if (modeButton && !previousModeButton) {
+            autoShot = !autoShot;
+        }
+
+        previousModeButton = modeButton;
+    }
 
     private void hoodControl() {
 
@@ -568,37 +655,31 @@ public class Teleop extends LinearOpMode {
         boolean cross = gamepad1.cross;
         boolean triangle = gamepad1.triangle;
 
-        // Hold LEFT BUMPER for auto-aim. While it is held and the Limelight
-        // has a valid distance, automatically adjust the hood for that range.
-        // If the target is lost, keep the last hood position until it returns.
-        boolean autoHoodRequested = gamepad1.left_bumper;
+        // Presets switch to MANUAL so the distance doesn't change them back.
+        if (cross && !previousCross) {
+            autoShot = false;
+            flyspeed = CLOSE_FLYSPEED;
+            hoodPosition = CLOSE_HOOD;
+        }
 
-        if (autoHoodRequested) {
-            if (hasDistance) {
-                hoodPosition = calculateAutoHoodPosition(filteredDistanceInches);
+        if (triangle && !previousTriangle) {
+            autoShot = false;
+            flyspeed = FAR_FLYSPEED;
+            hoodPosition = FAR_HOOD;
+        }
+
+        if (autoShot) {
+            // If there is no distance, keep the last hood position.
+            if (hasShotDistance) {
+                hoodPosition = calculatedHood;
             }
         } else {
-            // Manual hood controls are used when auto-aim is not held.
             if (hoodUp && !previousHoodUp) {
                 hoodPosition += HOOD_STEP;
             }
 
             if (hoodDown && !previousHoodDown) {
                 hoodPosition -= HOOD_STEP;
-            }
-
-            if (cross && !previousCross) {
-                // Close preset is a manual override of distance-based speed.
-                autoFlywheel = false;
-                flyspeed = CLOSE_FLYSPEED;
-                hoodPosition = CLOSE_HOOD;
-            }
-
-            if (triangle && !previousTriangle) {
-                // Far preset is a manual override of distance-based speed.
-                autoFlywheel = false;
-                flyspeed = FAR_FLYSPEED;
-                hoodPosition = FAR_HOOD;
             }
         }
 
@@ -617,30 +698,12 @@ public class Teleop extends LinearOpMode {
         telemetry.addData("Hood Position", "%.3f", hoodPosition);
         telemetry.addData(
                 "Hood Mode",
-                autoHoodRequested
-                        ? (hasDistance ? "AUTO (distance)" : "AUTO (waiting for target)")
+                autoShot
+                        ? (hasShotDistance
+                        ? "AUTO (" + distanceSource + " distance)"
+                        : "AUTO (waiting for target)")
                         : "MANUAL"
         );
-    }
-
-    // Interpolate hood servo position between the close and far presets
-    // using the same calibrated distance range as automatic flywheel speed.
-    private double calculateAutoHoodPosition(double distanceInches) {
-
-        if (AUTO_SPEED_FAR_DISTANCE_IN <= AUTO_SPEED_NEAR_DISTANCE_IN) {
-            return CLOSE_HOOD;
-        }
-
-        double clampedDistance = Math.max(
-                AUTO_SPEED_NEAR_DISTANCE_IN,
-                Math.min(AUTO_SPEED_FAR_DISTANCE_IN, distanceInches)
-        );
-
-        double distanceFraction =
-                (clampedDistance - AUTO_SPEED_NEAR_DISTANCE_IN)
-                        / (AUTO_SPEED_FAR_DISTANCE_IN - AUTO_SPEED_NEAR_DISTANCE_IN);
-
-        return CLOSE_HOOD + distanceFraction * (FAR_HOOD - CLOSE_HOOD);
     }
 
     // =========================
@@ -674,7 +737,7 @@ public class Teleop extends LinearOpMode {
     }
 
     // =========================
-    // LIMELIGHT SMART GROUP UPDATE
+    // LIMELIGHT HIVE UPDATE
     // =========================
 
     private void updateLimelight() {
@@ -685,6 +748,7 @@ public class Teleop extends LinearOpMode {
 
         if (result == null || !result.isValid()) {
             clearLimelightTarget();
+            limelightTagCount = 0;
             return;
         }
 
@@ -695,10 +759,11 @@ public class Teleop extends LinearOpMode {
         if (limelightAgeMs >= MAX_STALENESS_MS
                 || limelightReportedPipeline != selectedPipeline) {
             clearLimelightTarget();
+            limelightTagCount = 0;
             return;
         }
 
-        // Diagnostic only: this count does NOT choose the aiming target.
+        // Diagnostic only: counts every tag, including ones we don't aim at.
         limelightTagCount = result.getFiducialResults().size();
 
         double timestamp = result.getTimestamp();
@@ -708,9 +773,43 @@ public class Teleop extends LinearOpMode {
             lastLlTimestamp = timestamp;
             newLimelightFrame = true;
 
-            // Use the Smart Group pipeline's primary target offsets directly.
-            limelightTx = result.getTx();
-            limelightTy = result.getTy();
+            // Find the UP cell of our HIVE from the individual tags.
+            hive.startFrame(redAlliance);
+            for (LLResultTypes.FiducialResult tag : result.getFiducialResults()) {
+                hive.addTag(
+                        tag.getFiducialId(),
+                        tag.getTargetXDegreesNoCrosshair(),
+                        tag.getTargetYDegreesNoCrosshair()
+                );
+            }
+            boolean found = hive.solve(System.nanoTime());
+
+            // HIVE tipped: the old cell is DOWN now, so aim at the other one.
+            if (hive.upCluster() != -1 && hive.upCluster() != goalCluster) {
+                setGoalFromFieldMap(hive.upCluster());
+            }
+
+            if (!found) {
+                clearLimelightTarget();
+                // Keep the timestamp so this frame isn't processed again.
+                lastLlTimestamp = timestamp;
+                return;
+            }
+
+            // Position of the goal from the robot's center, toward the
+            // robot's front and left. Turned by the camera's direction.
+            double cameraRad = Math.toRadians(CAMERA_DIRECTION_DEG);
+            double goalForward = CAMERA_FORWARD_OFFSET_IN
+                    + hive.forwardIn() * Math.cos(cameraRad)
+                    - hive.leftIn() * Math.sin(cameraRad);
+            double goalLeft = CAMERA_LEFT_OFFSET_IN
+                    + hive.forwardIn() * Math.sin(cameraRad)
+                    + hive.leftIn() * Math.cos(cameraRad);
+
+            // Angle the robot must turn to point the SHOOTER at the goal.
+            limelightTx = -wrapDegrees(
+                    Math.toDegrees(Math.atan2(goalLeft, goalForward))
+                            - SHOOTER_DIRECTION_DEG);
 
             long now = System.nanoTime();
 
@@ -724,10 +823,11 @@ public class Teleop extends LinearOpMode {
                 if (dt > 0.001 && dt < 0.2) {
                     double previousFilteredTx = filteredTx;
 
-                    filteredTx = TX_FILTER_ALPHA * limelightTx
-                            + (1.0 - TX_FILTER_ALPHA) * filteredTx;
+                    // Wrapped so the filter is right near +/-180 degrees.
+                    filteredTx = wrapDegrees(filteredTx + TX_FILTER_ALPHA
+                            * wrapDegrees(limelightTx - filteredTx));
 
-                    txRate = (filteredTx - previousFilteredTx) / dt;
+                    txRate = wrapDegrees(filteredTx - previousFilteredTx) / dt;
                 } else {
                     filteredTx = limelightTx;
                     txRate = 0;
@@ -735,28 +835,23 @@ public class Teleop extends LinearOpMode {
             }
 
             lastTxUpdateNs = now;
-            updateDistance(limelightTy);
+            updateDistance(goalForward, goalLeft);
 
-            // Remember where the goal is so odometry can aim at it
-            // after the tag leaves the camera's view.
-            if (hasDistance) {
-                updateGoalEstimateFromLimelight();
-            }
+            // Correct the goal position that odometry aims at.
+            updateGoalEstimateFromLimelight(goalForward, goalLeft);
+
+            limelightHasTarget = true;
         }
-
-        limelightHasTarget = true;
     }
 
     private void clearLimelightTarget() {
         limelightHasTarget = false;
         limelightTx = 0;
-        limelightTy = 0;
         filteredTx = 0;
         txRate = 0;
         lastLlTimestamp = -1;
         lastTxUpdateNs = 0;
         hasFilteredTx = false;
-        limelightTagCount = 0;
         limelightAgeMs = -1;
         // aimStableSinceNs is NOT reset here: when the tag is lost, auto-aim
         // continues on odometry and updateAimState() manages the settle timer.
@@ -770,24 +865,12 @@ public class Teleop extends LinearOpMode {
     // LIMELIGHT DISTANCE
     // =========================
 
-    private void updateDistance(double ty) {
+    // Floor distance from the robot's CENTER to the UP cell's tag row. It
+    // matches the odometry distance used when the tags are out of view.
+    private void updateDistance(double goalForward, double goalLeft) {
 
-        double totalAngleRad = Math.toRadians(
-                CAMERA_MOUNT_ANGLE_DEG + ty
-        );
-
-        double tanAngle = Math.tan(totalAngleRad);
-
-        if (tanAngle <= 0.01) {
-            hasDistance = false;
-            return;
-        }
-
-        // Horizontal distance from the camera lens to the tag.
-        cameraDistanceInches =
-                (TARGET_HEIGHT_IN - CAMERA_HEIGHT_IN) / tanAngle;
-
-        distanceInches = cameraDistanceInches + CAMERA_FORWARD_OFFSET_IN;
+        cameraDistanceInches = Math.hypot(hive.forwardIn(), hive.leftIn());
+        distanceInches = Math.hypot(goalForward, goalLeft);
 
         if (!hasDistance) {
 
@@ -805,7 +888,78 @@ public class Teleop extends LinearOpMode {
     }
 
     // =========================
-    // ODOMETRY (PEDRO / PINPOINT)
+    // SHOT DISTANCE + CALCULATED FLYWHEEL SPEED
+    // =========================
+
+    // Picks the best distance to the goal and calculates the flywheel speed
+    // and hood position for it. Runs every loop, so the flywheel is already
+    // at the right speed when the driver is ready to shoot.
+    private void updateShotDistance() {
+
+        if (hasGoalEstimate) {
+
+            // Default: robot position (Pedro) to the goal position.
+            distanceSource = DistanceSource.ODOMETRY;
+            shotDistanceInches = odometryGoalDistance();
+
+        } else if (hasDistance) {
+
+            // Backup: measure with the camera.
+            distanceSource = DistanceSource.LIMELIGHT;
+            shotDistanceInches = filteredDistanceInches;
+
+        } else {
+
+            distanceSource = DistanceSource.NONE;
+        }
+
+        hasShotDistance = distanceSource != DistanceSource.NONE;
+
+        if (hasShotDistance) {
+            calculatedFlyspeed = lookUpShotTable(
+                    shotDistanceInches, SHOT_TABLE_FLYSPEED);
+            calculatedHood = lookUpShotTable(
+                    shotDistanceInches, SHOT_TABLE_HOOD);
+        }
+    }
+
+    // Returns one column of SHOT_TABLE for a distance, drawing a straight
+    // line between the two rows the distance falls between.
+    private static double lookUpShotTable(double distance, int column) {
+
+        int last = SHOT_TABLE.length - 1;
+
+        // Closer than the first row / farther than the last row.
+        if (distance <= SHOT_TABLE[0][0]) {
+            return SHOT_TABLE[0][column];
+        }
+
+        if (distance >= SHOT_TABLE[last][0]) {
+            return SHOT_TABLE[last][column];
+        }
+
+        for (int i = 0; i < last; i++) {
+
+            double nearDistance = SHOT_TABLE[i][0];
+            double farDistance = SHOT_TABLE[i + 1][0];
+
+            if (distance <= farDistance && farDistance > nearDistance) {
+
+                double fraction = (distance - nearDistance)
+                        / (farDistance - nearDistance);
+
+                double nearValue = SHOT_TABLE[i][column];
+                double farValue = SHOT_TABLE[i + 1][column];
+
+                return nearValue + fraction * (farValue - nearValue);
+            }
+        }
+
+        return SHOT_TABLE[last][column];
+    }
+
+    // =========================
+    // ODOMETRY (PEDRO)
     // =========================
 
     // Measures how fast the robot is turning, from the odometry heading.
@@ -833,7 +987,7 @@ public class Teleop extends LinearOpMode {
 
     // Converts the Limelight's view of the tag into a goal position in
     // Pedro coordinates, and blends it into the remembered goal.
-    private void updateGoalEstimateFromLimelight() {
+    private void updateGoalEstimateFromLimelight(double forward, double left) {
 
         if (Math.abs(headingRateDegPerSec) > GOAL_UPDATE_MAX_TURN_DEG_PER_SEC) {
             return;
@@ -849,19 +1003,12 @@ public class Teleop extends LinearOpMode {
         double cos = Math.cos(heading);
         double sin = Math.sin(heading);
 
-        // Goal position relative to the robot center (robot frame:
-        // forward along the shooter, left positive). Positive TX means the
-        // tag is to the RIGHT of the crosshair, so it is a negative "left".
-        double forward = CAMERA_FORWARD_OFFSET_IN + cameraDistanceInches;
-        double left = CAMERA_LEFT_OFFSET_IN
-                - cameraDistanceInches * Math.tan(Math.toRadians(limelightTx));
-
         // Rotate into the field frame and add the robot position.
         double measuredX = pose.x() + forward * cos - left * sin;
         double measuredY = pose.y() + forward * sin + left * cos;
 
         if (!goalFromLimelight) {
-            // First real sighting replaces any field-map seed.
+            // First sighting of this cell replaces the field map position.
             goalX = measuredX;
             goalY = measuredY;
         } else {
@@ -873,23 +1020,31 @@ public class Teleop extends LinearOpMode {
 
         hasGoalEstimate = true;
         goalFromLimelight = true;
+        goalCluster = hive.upCluster();
         goalSamples++;
     }
 
-    private void seedGoalFromFieldMap() {
+    // Aims at the cell that is UP when the match starts.
+    private void startGoal() {
+        setGoalFromFieldMap(redAlliance
+                ? RED_START_UP_CLUSTER : BLUE_START_UP_CLUSTER);
+    }
 
-        if (!SEED_GOAL_FROM_FIELD_MAP) {
-            return;
-        }
+    // Puts the goal at a cell's real field position (30, 34, 38 or 42).
+    private void setGoalFromFieldMap(int cluster) {
 
-        goalX = redAlliance ? RED_GOAL_X_IN : BLUE_GOAL_X_IN;
-        goalY = redAlliance ? RED_GOAL_Y_IN : BLUE_GOAL_Y_IN;
+        goalX = cluster < 38 ? RED_HIVE_X_IN : BLUE_HIVE_X_IN;
+        goalY = cluster == 34 || cluster == 38
+                ? AUDIENCE_CELL_Y_IN : SCORING_CELL_Y_IN;
 
         hasGoalEstimate = true;
         goalFromLimelight = false;
+        goalCluster = cluster;
+        goalSamples = 0;
     }
 
-    // Angle the robot must turn (degrees, CCW positive) to face the goal.
+    // Angle the robot must turn (degrees, CCW positive) to point the SHOOTER
+    // at the goal.
     private double odometryHeadingErrorDeg() {
 
         Pose pose = follower.pose();
@@ -899,7 +1054,8 @@ public class Teleop extends LinearOpMode {
                 goalX - pose.x()
         );
 
-        return Math.toDegrees(wrapAngle(headingToGoal - pose.heading()));
+        return wrapDegrees(Math.toDegrees(headingToGoal - pose.heading())
+                - SHOOTER_DIRECTION_DEG);
     }
 
     private double odometryGoalDistance() {
@@ -931,26 +1087,43 @@ public class Teleop extends LinearOpMode {
         return Math.atan2(Math.sin(angleRad), Math.cos(angleRad));
     }
 
+    // Wraps an angle to the range -180..180.
+    private static double wrapDegrees(double angleDeg) {
+        return Math.toDegrees(wrapAngle(Math.toRadians(angleDeg)));
+    }
+
     // =========================
     // AUTO AIM PD CONTROLLER
     // =========================
 
+    // AUTO mode only: hold LEFT BUMPER and press DPAD LEFT / RIGHT to move the
+    // aim. In MANUAL mode the DPAD controls the hood instead.
+    private void aimOffsetControl() {
+
+        boolean left = gamepad1.dpad_left;
+        boolean right = gamepad1.dpad_right;
+
+        if (gamepad1.left_bumper && autoShot) {
+            if (left && !previousOffsetLeft) {
+                aimOffsetDeg += AIM_OFFSET_STEP_DEG;
+            }
+            if (right && !previousOffsetRight) {
+                aimOffsetDeg -= AIM_OFFSET_STEP_DEG;
+            }
+        }
+
+        previousOffsetLeft = left;
+        previousOffsetRight = right;
+    }
+
     private void updateAimState() {
 
         isAutoAiming = gamepad1.left_bumper;
+        aimOffsetControl();
 
-        // Choose the aim source: Limelight when the tag is in view,
-        // otherwise odometry toward the remembered goal position.
-        if (limelightHasTarget) {
-
-            aimSource = AimSource.LIMELIGHT;
-
-            // Positive TX = target right of crosshair = clockwise, so the
-            // CCW-positive heading error is -TX.
-            aimErrorDeg = -filteredTx;
-            aimErrorRateDegPerSec = -txRate;
-
-        } else if (hasGoalEstimate
+        // Choose the aim source: odometry by default, the Limelight only when
+        // odometry can't be used (too close to the goal, or no goal).
+        if (hasGoalEstimate
                 && odometryGoalDistance() >= ODO_AIM_MIN_DISTANCE_IN) {
 
             aimSource = AimSource.ODOMETRY;
@@ -959,6 +1132,15 @@ public class Teleop extends LinearOpMode {
             // The goal does not move, so the error changes opposite to
             // how fast the robot turns.
             aimErrorRateDegPerSec = -headingRateDegPerSec;
+
+        } else if (limelightHasTarget) {
+
+            aimSource = AimSource.LIMELIGHT;
+
+            // Positive TX = target right = clockwise, so the CCW-positive
+            // heading error is -TX.
+            aimErrorDeg = -filteredTx;
+            aimErrorRateDegPerSec = -txRate;
 
         } else {
 
@@ -972,6 +1154,8 @@ public class Teleop extends LinearOpMode {
             aimStableSinceNs = 0;
             return;
         }
+
+        aimErrorDeg = wrapDegrees(aimErrorDeg + aimOffsetDeg);
 
         double absError = Math.abs(aimErrorDeg);
         double absRate = Math.abs(aimErrorRateDegPerSec);
@@ -1029,8 +1213,6 @@ public class Teleop extends LinearOpMode {
         }
 
         // Positive error = goal is to the left (counter-clockwise).
-        // With AIM_TURN_SIGN = +1 this is the same output the original
-        // Limelight-only controller produced: -(kP*tx + kD*txRate + kS*sign(tx)).
         double proportional = kP * error;
         double derivative = kD * aimErrorRateDegPerSec;
         double staticPower = Math.signum(error) * kS;
@@ -1233,79 +1415,27 @@ public class Teleop extends LinearOpMode {
         }
     }
 
-    private double calculateAutoFlywheelSpeed(double distanceInches) {
-
-        // Clamp distance to the calibrated interval.
-        double clampedDistance = Math.max(
-                AUTO_SPEED_NEAR_DISTANCE_IN,
-                Math.min(AUTO_SPEED_FAR_DISTANCE_IN, distanceInches)
-        );
-
-        // Linear interpolation between the close and far shooter presets.
-        double distanceFraction =
-                (clampedDistance - AUTO_SPEED_NEAR_DISTANCE_IN)
-                        / (AUTO_SPEED_FAR_DISTANCE_IN
-                        - AUTO_SPEED_NEAR_DISTANCE_IN);
-
-        return CLOSE_FLYSPEED
-                + distanceFraction * (FAR_FLYSPEED - CLOSE_FLYSPEED);
-    }
-
-    // Flywheel speed. With two encoders, the average of both motors.
-    private double getShooterVelocity() {
-        if (SHOOTER2_HAS_ENCODER) {
-            return (shooter1.getVelocity() + shooter2.getVelocity()) / 2.0;
-        }
-        return shooter1.getVelocity();
-    }
-
-    // Sends the same target to both flywheel motors.
-    private void setShooterVelocity(double velocity) {
-        shooter1.setVelocity(velocity);
-
-        if (SHOOTER2_HAS_ENCODER) {
-            shooter2.setVelocity(velocity);
-        } else {
-            // No encoder on motor 2: copy motor 1's power so they share load.
-            shooter2.setPower(velocity == 0 ? 0 : shooter1.getPower());
-        }
-    }
-
-    private double getShooterCurrent() {
-        return shooter1.getCurrent(CurrentUnit.AMPS)
-                + shooter2.getCurrent(CurrentUnit.AMPS);
-    }
-
-    private void shooterControl() {
-
-        // LEFT STICK button toggles automatic distance-based speed.
-        boolean autoButton = gamepad1.left_stick_button;
-        if (autoButton && !previousAutoFlywheelButton) {
-            autoFlywheel = !autoFlywheel;
-        }
-        previousAutoFlywheelButton = autoButton;
+    private void shooter2() {
 
         boolean up = gamepad1.dpad_up;
         boolean down = gamepad1.dpad_down;
 
-        // Manual D-pad adjustment disables AUTO until it is toggled back on.
-        if (up && !previousUp) {
-            autoFlywheel = false;
+        // The D-pad only changes the flywheel in MANUAL.
+        if (!autoShot && up && !previousUp) {
             flyspeed += SPEED_STEP;
         }
 
-        if (down && !previousDown) {
-            autoFlywheel = false;
+        if (!autoShot && down && !previousDown) {
             flyspeed -= SPEED_STEP;
         }
 
         previousUp = up;
         previousDown = down;
 
-        // Update target speed only when AUTO is enabled and distance is valid.
-        // If the target is lost, hold the last flywheel target speed.
-        if (autoFlywheel && hasDistance) {
-            flyspeed = calculateAutoFlywheelSpeed(filteredDistanceInches);
+        // AUTO: use the speed calculated from the shot distance. If there is
+        // no distance at all, hold the last target speed.
+        if (autoShot && hasShotDistance) {
+            flyspeed = calculatedFlyspeed;
         }
 
         flyspeed = Math.max(
@@ -1313,9 +1443,9 @@ public class Teleop extends LinearOpMode {
                 Math.min(MAX_FLYSPEED, flyspeed)
         );
 
-        double actualShooterVelocity = getShooterVelocity();
+        double actualShooterVelocity = shooter.getVelocity();
 
-        setShooterVelocity(flyspeed);
+        shooter.setVelocity(flyspeed);
 
         boolean shooterReady =
                 actualShooterVelocity >= flyspeed - 100;
@@ -1339,15 +1469,17 @@ public class Teleop extends LinearOpMode {
     private void drivetrain() {
 
         // Reset field-centric heading, keeping the current position.
+        // Point the robot's FRONT straight away from the driver first.
         if (gamepad1.ps) {
             Pose p = follower.pose();
-            follower.setPose(new Pose(p.x(), p.y(), 0));
+            follower.setPose(new Pose(p.x(), p.y(), driverForwardHeading()));
 
-            // The reset rotates the odometry frame around the robot, so
-            // rotate the remembered goal the same way to keep it in the
-            // same physical spot.
-            rotateGoalAboutRobot(p.x(), p.y(), -p.heading());
-            lastHeadingRad = 0;
+            // A goal learned from the Limelight turns with the odometry so it
+            // stays in the same physical spot. A field map goal is already
+            // in field coordinates, so it stays put.
+            if (goalFromLimelight) rotateGoalAboutRobot(p.x(), p.y(),
+                    driverForwardHeading() - p.heading());
+            lastHeadingRad = driverForwardHeading();
         }
 
         updateAimState();
@@ -1360,8 +1492,8 @@ public class Teleop extends LinearOpMode {
 
         if (isAutoAiming) {
             // Right stick can override automatic rotation while left bumper
-            // remains held. Otherwise the Limelight (tag in view) or odometry
-            // (tag out of view) drives the PD loop.
+            // remains held. Otherwise odometry (default) or the
+            // Limelight (backup) drives the PD loop.
             if (Math.abs(gamepad1.right_stick_x) > MANUAL_TURN_DEADBAND) {
                 turn = gamepad1.right_stick_x;
                 aimed = false;
@@ -1377,9 +1509,10 @@ public class Teleop extends LinearOpMode {
             // Robot-centric
             follower.manual(forward, lateral, turn);
         } else {
-            // Field-centric
+            // Field-centric: stick up always drives away from our driver.
             DrivePowers powers = ManualDrive.fieldCentric(
-                    forward, lateral, turn, follower.pose().heading());
+                    forward, lateral, turn, follower.pose().heading(),
+                    driverForwardHeading());
             follower.manual(powers);
         }
     }
@@ -1389,6 +1522,9 @@ public class Teleop extends LinearOpMode {
     // =========================
 
     private void telemetryUpdate() {
+
+        telemetry.addData("SHOT MODE (click LEFT STICK)", autoShot
+                ? "AUTO" : "MANUAL: DPAD up/down = fly, left/right = hood");
 
         telemetry.addLine("=== ALLIANCE ===");
 
@@ -1402,35 +1538,63 @@ public class Teleop extends LinearOpMode {
                 selectedPipeline
         );
 
+        telemetry.addLine("=== SHOT DISTANCE ===");
+
+        telemetry.addData("Distance Source", distanceSource);
+
+        if (hasShotDistance) {
+
+            telemetry.addData(
+                    "Shot Distance (in)",
+                    "%.1f",
+                    shotDistanceInches
+            );
+
+            telemetry.addData(
+                    "Calculated Speed",
+                    "%.0f",
+                    calculatedFlyspeed
+            );
+
+            telemetry.addData(
+                    "Calculated Hood",
+                    "%.3f",
+                    calculatedHood
+            );
+
+        } else {
+
+            telemetry.addData(
+                    "Shot Distance",
+                    "NONE (look at the tag once)"
+            );
+        }
+
         telemetry.addLine("=== FLYWHEEL ===");
 
         telemetry.addData(
                 "Flywheel Mode",
-                autoFlywheel ? "AUTO (distance)" : "MANUAL"
+                autoShot
+                        ? (hasShotDistance
+                        ? "AUTO (" + distanceSource + " distance)"
+                        : "AUTO (holding, no distance)")
+                        : "MANUAL"
         );
-        telemetry.addData("Auto Speed Near (in)", AUTO_SPEED_NEAR_DISTANCE_IN);
-        telemetry.addData("Auto Speed Far (in)", AUTO_SPEED_FAR_DISTANCE_IN);
         telemetry.addData("Target Speed", flyspeed);
-        double shooterVelocity = getShooterVelocity();
+        telemetry.addData("Actual Speed", shooter.getVelocity());
 
-        telemetry.addData("Actual Speed (avg)", shooterVelocity);
-        telemetry.addData("Shooter 1 Speed", shooter1.getVelocity());
-        telemetry.addData("Shooter 2 Speed",
-                SHOOTER2_HAS_ENCODER ? shooter2.getVelocity() : "NO ENCODER");
-
-        telemetry.addData("Shooter Control", "VELOCITY HOLD (2 MOTORS)");
-        telemetry.addData("Shooter 1 Power", shooter1.getPower());
-        telemetry.addData("Shooter 2 Power", shooter2.getPower());
+        telemetry.addData("Shooter Control", "VELOCITY HOLD");
+        telemetry.addData("Shooter Power", shooter.getPower());
 
         telemetry.addData(
                 "Shooter Ready",
-                shooterVelocity >= flyspeed - 100
+                shooter.getVelocity() >= flyspeed - 100
                         ? "YES" : "WAITING"
         );
 
         telemetry.addData(
                 "Speed Difference",
-                flyspeed - shooterVelocity
+                flyspeed - shooter.getVelocity()
         );
 
         telemetry.addData(
@@ -1450,9 +1614,8 @@ public class Teleop extends LinearOpMode {
         );
 
         telemetry.addData(
-                "Shooter Current (total)",
-                "%.2f",
-                getShooterCurrent()
+                "Shooter Current",
+                shooter.getCurrent(CurrentUnit.AMPS)
         );
 
         telemetry.addLine("================");
@@ -1460,6 +1623,7 @@ public class Teleop extends LinearOpMode {
         telemetry.addLine("=== AUTO AIM ===");
 
         telemetry.addData("Auto Aiming", isAutoAiming);
+        telemetry.addData("AIM OFFSET (deg, +left)", "%.1f", aimOffsetDeg);
         telemetry.addData("Aim Source", aimSource);
         telemetry.addData("Aimed", aimed);
         telemetry.addData("Aim Error (deg, +left)", "%.2f", aimErrorDeg);
@@ -1468,10 +1632,10 @@ public class Teleop extends LinearOpMode {
         telemetry.addData(
                 "Goal Estimate",
                 hasGoalEstimate
-                        ? String.format(Locale.US, "(%.1f, %.1f) from %s",
-                        goalX, goalY,
+                        ? String.format(Locale.US, "(%.1f, %.1f) cell %d from %s",
+                        goalX, goalY, goalCluster,
                         goalFromLimelight ? "LIMELIGHT" : "FIELD MAP")
-                        : "NONE (look at the tag once)"
+                        : "NONE (look at the tags once)"
         );
         telemetry.addData("Goal Samples", goalSamples);
 
@@ -1484,18 +1648,23 @@ public class Teleop extends LinearOpMode {
 
         telemetry.addLine("=== LIMELIGHT ===");
 
-        telemetry.addData("Smart Group Target", limelightHasTarget);
+        telemetry.addData("Hive Status",
+                limelightHasTarget || limelightTagCount > 0
+                        ? hive.status() : "NO TAGS");
+        telemetry.addData("UP Cell", hive.upCellName());
+        telemetry.addData("Tags Used", limelightHasTarget ? hive.tagsUsed() : 0);
+        telemetry.addData("Tag Row Height (UP=49.9 DOWN=35.6)",
+                "%.1f", hive.measuredHeightIn());
         telemetry.addData("Pipeline Expected/Reported",
                 "%d / %d", selectedPipeline, limelightReportedPipeline);
         telemetry.addData("Frame Age (ms)", limelightAgeMs);
         telemetry.addData("Visible Fiducials (diagnostic)", limelightTagCount);
 
-        telemetry.addData("Group TX raw", "%.2f", limelightTx);
-        telemetry.addData("Group TX filtered", "%.2f", filteredTx);
-        telemetry.addData("Group TY", "%.2f", limelightTy);
+        telemetry.addData("Goal Angle raw", "%.2f", limelightTx);
+        telemetry.addData("Goal Angle filtered", "%.2f", filteredTx);
         telemetry.addData("TX rate (deg/s)", "%.2f", txRate);
 
-        telemetry.addLine("--- DISTANCE ---");
+        telemetry.addLine("--- LIMELIGHT DISTANCE ---");
 
         if (hasDistance) {
 
@@ -1521,6 +1690,12 @@ public class Teleop extends LinearOpMode {
                     "Distance Raw (in)",
                     "%.1f",
                     distanceInches
+            );
+
+            telemetry.addData(
+                    "Camera Distance (in)",
+                    "%.1f",
+                    cameraDistanceInches
             );
 
         } else {
@@ -1562,13 +1737,308 @@ public class Teleop extends LinearOpMode {
         telemetry.addData("Hood Position", "%.3f", hoodPosition);
         telemetry.addData(
                 "Hood Distance Assist",
-                gamepad1.left_bumper
-                        ? (hasDistance ? "TRACKING DISTANCE" : "WAITING FOR TARGET")
+                autoShot
+                        ? (hasShotDistance ? "TRACKING DISTANCE" : "WAITING FOR TARGET")
                         : "OFF"
         );
         telemetry.addData("Hood Close Position", CLOSE_HOOD);
         telemetry.addData("Hood Far Position", FAR_HOOD);
 
         telemetry.update();
+    }
+
+    // =========================
+    // HIVE TRACKER (BIOBUZZ APRILTAGS)
+    // =========================
+
+    /**
+     * BIOBUZZ AprilTag tracking for one alliance's HIVE.
+     *
+     * The tags are on the UNDERSIDE of the CELLS and move when the HIVE tips:
+     *   red  scoring side 30-33    red  audience side 34-37
+     *   blue audience side 38-41   blue scoring side  42-45
+     *
+     * Only the UP cell can be scored in. To find it, this class measures how high
+     * each row of tags is from the known spacing between the tags, so it needs at
+     * least 2 tags of a row. It then works out where the middle of the UP row is.
+     *
+     * Plain Java with no SDK code. Use it once per new camera frame:
+     *   startFrame(red) -> addTag(...) for every tag -> solve(System.nanoTime())
+     */
+    static class HiveTracker {
+
+        // Tag centers along the row, inches from the middle (manual Figure 9-15).
+        private static final double[] TAG_X_IN = {-6.5, -2.75, 2.75, 6.5};
+
+        // Height of the middle of the tag row above the tiles. Calculated from the
+        // field dimensions, so check them on a real field with "Tag Row Height".
+        public static final double UP_ROW_HEIGHT_IN = 49.9;
+        public static final double DOWN_ROW_HEIGHT_IN = 35.6;
+
+        // Heights this close to halfway mean the HIVE is tipping: don't trust it.
+        private static final double TIPPING_BAND_IN = 3.0;
+
+        // Frames in a row that must disagree before the UP cell is changed.
+        private static final int FRAMES_TO_FLIP = 3;
+
+        // One visible tag is enough only this soon after 2+ tags confirmed the cell.
+        private static final long SINGLE_TAG_MAX_AGE_NS = 1_000_000_000L;
+
+        private final double cameraHeightIn;
+        private final double sinPitch;
+        private final double cosPitch;
+
+        // [cell of this alliance 0/1][tag 0-3]. Each seen tag is stored as where
+        // its line of sight goes per inch of height: {forward, left}.
+        private final double[][][] sight = new double[2][4][];
+
+        private boolean allianceSet = false;
+        private boolean red = false;
+
+        private int upCell = -1;
+        private int flipFrames = 0;
+        private long confirmedNs = 0;
+
+        private double forwardIn = 0;
+        private double leftIn = 0;
+        private double measuredHeightIn = 0;
+        private int tagsUsed = 0;
+        private String status = "NO TAGS";
+
+        /** Pitch is how far the camera is tilted up: 0 = level, 90 = straight up. */
+        public HiveTracker(double cameraHeightIn, double cameraPitchDeg) {
+            this.cameraHeightIn = cameraHeightIn;
+            sinPitch = Math.sin(Math.toRadians(cameraPitchDeg));
+            cosPitch = Math.cos(Math.toRadians(cameraPitchDeg));
+        }
+
+        public void startFrame(boolean redAlliance) {
+            if (!allianceSet || red != redAlliance) {
+                allianceSet = true;
+                red = redAlliance;
+                upCell = -1;
+                flipFrames = 0;
+                confirmedNs = 0;
+            }
+            for (double[][] cell : sight) {
+                Arrays.fill(cell, null);
+            }
+            measuredHeightIn = 0;
+            tagsUsed = 0;
+        }
+
+        /** Angles are from the camera's center (no crosshair), + right and + up. */
+        public void addTag(int id, double txDeg, double tyDeg) {
+            int index = id - firstId(0);
+            if (index < 0 || index > 7) {
+                return;   // other alliance, or not a BIOBUZZ tag
+            }
+
+            double right = Math.tan(Math.toRadians(txDeg));
+            double up = Math.tan(Math.toRadians(tyDeg));
+
+            // Undo the camera tilt.
+            double rayForward = cosPitch - up * sinPitch;
+            double rayUp = sinPitch + up * cosPitch;
+            if (rayUp < 0.05) {
+                return;   // not above the camera, can't be a HIVE tag
+            }
+            sight[index / 4][index % 4] =
+                    new double[]{rayForward / rayUp, -right / rayUp};
+        }
+
+        /** Returns true when the UP cell is in view and the robot is in front of it. */
+        public boolean solve(long nowNs) {
+
+            // 1. Measure the rows and see which cell they say is UP.
+            int claim = -1;
+            boolean unclear = false;
+            for (int cell = 0; cell < 2; cell++) {
+                double height = rowHeight(sight[cell]);
+                if (height == 0) {
+                    continue;
+                }
+                double fromMiddle = height - (UP_ROW_HEIGHT_IN + DOWN_ROW_HEIGHT_IN) / 2;
+                int says = fromMiddle > 0 ? cell : 1 - cell;
+                if (Math.abs(fromMiddle) < TIPPING_BAND_IN
+                        || (claim != -1 && claim != says)) {
+                    unclear = true;
+                }
+                claim = says;
+                if (measuredHeightIn == 0 || height > measuredHeightIn) {
+                    measuredHeightIn = height;
+                }
+            }
+
+            if (unclear) {
+                status = "HIVE TIPPING";
+                return false;
+            }
+
+            if (claim != -1) {
+                if (upCell == -1 || claim == upCell) {
+                    upCell = claim;
+                    flipFrames = 0;
+                } else if (++flipFrames >= FRAMES_TO_FLIP) {
+                    upCell = claim;
+                    flipFrames = 0;
+                    confirmedNs = 0;
+                } else {
+                    status = "CHECKING IF HIVE TIPPED";
+                    return false;
+                }
+            }
+
+            // 2. Find the middle of the UP row.
+            if (upCell == -1) {
+                status = "NEED 2+ TAGS OF YOUR HIVE";
+                return false;
+            }
+
+            double[][] row = sight[upCell];
+            int count = count(row);
+            if (count == 0) {
+                status = claim == -1 ? "NO TAGS" : "ONLY DOWN CELL IN VIEW";
+                return false;
+            }
+
+            double rise = UP_ROW_HEIGHT_IN - cameraHeightIn;
+
+            if (count == 1) {
+                if (confirmedNs == 0 || nowNs - confirmedNs > SINGLE_TAG_MAX_AGE_NS) {
+                    status = "NEED 2+ TAGS OF YOUR HIVE";
+                    return false;
+                }
+                useSingleTag(row, rise);
+            } else if (!useRow(row, rise)) {
+                status = "BEHIND UP CELL: DRIVE TO ITS OPEN SIDE";
+                confirmedNs = 0;
+                return false;
+            } else {
+                confirmedNs = nowNs;
+            }
+
+            tagsUsed = count;
+            status = "TRACKING";
+            return true;
+        }
+
+        // Height of a row above the tiles, or 0 with fewer than 2 tags. The sight
+        // lines spread apart with height; the row is where the spread matches the
+        // real tag spacing.
+        private double rowHeight(double[][] row) {
+            double top = 0;
+            double bottom = 0;
+            for (int i = 0; i < 4; i++) {
+                for (int j = i + 1; j < 4; j++) {
+                    if (row[i] == null || row[j] == null) {
+                        continue;
+                    }
+                    double spread = Math.hypot(
+                            row[i][0] - row[j][0], row[i][1] - row[j][1]);
+                    top += (TAG_X_IN[j] - TAG_X_IN[i]) * spread;
+                    bottom += spread * spread;
+                }
+            }
+            return bottom < 1e-9 ? 0 : cameraHeightIn + top / bottom;
+        }
+
+        // Fits a line through the tags and reads it at the middle of the row, so
+        // hidden tags don't pull the aim to one side. False if seen from behind.
+        private boolean useRow(double[][] row, double rise) {
+            double n = 0, sx = 0, sxx = 0, sf = 0, sl = 0, sxf = 0, sxl = 0;
+            for (int i = 0; i < 4; i++) {
+                if (row[i] == null) {
+                    continue;
+                }
+                double x = TAG_X_IN[i];
+                double f = row[i][0] * rise;
+                double l = row[i][1] * rise;
+                n++;
+                sx += x;
+                sxx += x * x;
+                sf += f;
+                sl += l;
+                sxf += x * f;
+                sxl += x * l;
+            }
+            double slopeF = (n * sxf - sx * sf) / (n * sxx - sx * sx);
+            double slopeL = (n * sxl - sx * sl) / (n * sxx - sx * sx);
+            double f = (sf - slopeF * sx) / n;
+            double l = (sl - slopeL * sx) / n;
+
+            // On the open side of the cell the IDs go up from left to right.
+            if (slopeF * l - slopeL * f <= 0) {
+                return false;
+            }
+            forwardIn = f;
+            leftIn = l;
+            return true;
+        }
+
+        // One tag: step sideways to the middle, assuming the row is square to us.
+        private void useSingleTag(double[][] row, double rise) {
+            for (int i = 0; i < 4; i++) {
+                if (row[i] == null) {
+                    continue;
+                }
+                double f = row[i][0] * rise;
+                double l = row[i][1] * rise;
+                double distance = Math.max(1.0, Math.hypot(f, l));
+                forwardIn = f - TAG_X_IN[i] * l / distance;
+                leftIn = l + TAG_X_IN[i] * f / distance;
+            }
+        }
+
+        private static int count(double[][] row) {
+            int count = 0;
+            for (double[] tag : row) {
+                if (tag != null) {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private int firstId(int cell) {
+            return (red ? 30 : 38) + 4 * cell;
+        }
+
+        /** First tag ID of the UP cell (30, 34, 38 or 42), or -1 if not known yet. */
+        public int upCluster() {
+            return upCell == -1 ? -1 : firstId(upCell);
+        }
+
+        public String upCellName() {
+            switch (upCluster()) {
+                case 30: return "RED SCORING SIDE (30-33)";
+                case 34: return "RED AUDIENCE SIDE (34-37)";
+                case 38: return "BLUE AUDIENCE SIDE (38-41)";
+                case 42: return "BLUE SCORING SIDE (42-45)";
+                default: return "UNKNOWN";
+            }
+        }
+
+        /** Floor distance from the camera to the middle of the UP row. */
+        public double forwardIn() {
+            return forwardIn;
+        }
+
+        public double leftIn() {
+            return leftIn;
+        }
+
+        /** Highest measured row, inches above the tiles. 0 = not measured. */
+        public double measuredHeightIn() {
+            return measuredHeightIn;
+        }
+
+        public int tagsUsed() {
+            return tagsUsed;
+        }
+
+        public String status() {
+            return status;
+        }
     }
 }
